@@ -1,12 +1,16 @@
 import crypto from "crypto";
 import {
   buildCustomerPaystackEmail,
+  mapMomoProviderToPaystack,
+  normalizeGhanaMomoPhone,
   verifyPaystackWebhookSignature,
 } from "@/lib/payments/paystack";
 import { POST as paystackWebhookPost } from "@/app/api/webhooks/paystack/route";
 import { POST as paymentWebhookPost } from "@/app/api/webhooks/payment/route";
 import { POST as depositPost } from "@/app/api/wallet/deposit/route";
 import { POST as verifyPost } from "@/app/api/wallet/verify/route";
+import { POST as momoChargePost } from "@/app/api/payments/momo/charge/route";
+import { POST as momoSubmitOtpPost } from "@/app/api/payments/momo/submit-otp/route";
 import { PaystackDepositService } from "@/services/paystack-deposit.service";
 import { requireAuth } from "@/lib/auth/rbac";
 import { prisma } from "@/lib/db/prisma";
@@ -31,6 +35,7 @@ jest.mock("@/lib/db/prisma", () => ({
     },
     financialTransaction: {
       findFirst: jest.fn(),
+      findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
@@ -283,6 +288,121 @@ describe("Paystack Live Integration Unit Tests", () => {
           currency: "GHS",
           expectedUserId: "user-1",
         })
+      );
+    });
+  });
+
+  describe("Direct Paystack Mobile Money (/api/payments/momo/*)", () => {
+    test("normalizes Ghana phone numbers and maps provider codes", () => {
+      expect(normalizeGhanaMomoPhone("0544893582")).toBe("0544893582");
+      expect(normalizeGhanaMomoPhone("+233544893582")).toBe("0544893582");
+      expect(normalizeGhanaMomoPhone("233242760138")).toBe("0242760138");
+      expect(() => normalizeGhanaMomoPhone("12345")).toThrow("INVALID_MOMO_PHONE");
+
+      expect(mapMomoProviderToPaystack("MTN")).toBe("mtn");
+      expect(mapMomoProviderToPaystack("Telecel")).toBe("vod");
+      expect(mapMomoProviderToPaystack("AT")).toBe("atl");
+    });
+
+    test("POST /api/payments/momo/charge triggers Paystack /charge and returns pay_offline", async () => {
+      (requireAuth as jest.Mock).mockResolvedValueOnce({
+        authorized: true,
+        user: { id: "user-1", status: "ACTIVE", phoneNumber: "+233544893582" },
+      });
+      (prisma.user.findUnique as jest.Mock).mockResolvedValueOnce({
+        email: null,
+        phoneNumber: "+233544893582",
+      });
+      (prisma.$transaction as jest.Mock).mockImplementationOnce(async (cb: any) =>
+        cb({
+          wallet: {
+            upsert: jest.fn().mockResolvedValue({ id: "wallet-1", status: "ACTIVE" }),
+          },
+          financialTransaction: {
+            create: jest.fn().mockResolvedValue({ id: "tx-momo-1" }),
+          },
+          deposit: {
+            create: jest.fn().mockResolvedValue({ id: "dep-momo-1" }),
+          },
+        })
+      );
+
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: true,
+          message: "Charge attempted",
+          data: {
+            reference: "PAYSTACK-MOMO-TEST",
+            status: "pay_offline",
+            display_text: "Please complete authorization process on your mobile phone",
+          },
+        }),
+      } as any);
+
+      const res = await momoChargePost(
+        new Request("https://gen-z-lotto-bup3.vercel.app/api/payments/momo/charge", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            phone: "0544893582",
+            provider: "MTN",
+            amountMinor: 200,
+          }),
+        })
+      );
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.success).toBe(true);
+      expect(data.status).toBe("pay_offline");
+      expect(global.fetch).toHaveBeenCalledWith(
+        "https://api.paystack.co/charge",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+
+    test("POST /api/payments/momo/submit-otp submits OTP to Paystack", async () => {
+      (requireAuth as jest.Mock).mockResolvedValueOnce({
+        authorized: true,
+        user: { id: "user-1", status: "ACTIVE", phoneNumber: "+233544893582" },
+      });
+      (prisma.financialTransaction.findUnique as jest.Mock).mockResolvedValueOnce({
+        actorId: "user-1",
+        amountMinor: 200n,
+      });
+
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: true,
+          data: {
+            reference: "PAYSTACK-MOMO-TEST",
+            status: "pay_offline",
+            display_text: "Enter your MoMo PIN on your phone",
+          },
+        }),
+      } as any);
+
+      const res = await momoSubmitOtpPost(
+        new Request("https://gen-z-lotto-bup3.vercel.app/api/payments/momo/submit-otp", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            reference: "PAYSTACK-MOMO-TEST",
+            otp: "123456",
+          }),
+        })
+      );
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.status).toBe("pay_offline");
+      expect(global.fetch).toHaveBeenCalledWith(
+        "https://api.paystack.co/charge/submit_otp",
+        expect.objectContaining({ method: "POST" })
       );
     });
   });

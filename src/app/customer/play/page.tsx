@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useState, useEffect } from 'react';
 
@@ -104,6 +104,12 @@ export default function PlayArenaPage() {
   const [momoNumber, setMomoNumber] = useState('');
   const [momoProvider, setMomoProvider] = useState('MTN');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [momoStep, setMomoStep] = useState<'form' | 'otp' | 'awaiting_pin'>('form');
+  const [momoReference, setMomoReference] = useState('');
+  const [momoOtp, setMomoOtp] = useState('');
+  const [momoPromptText, setMomoPromptText] = useState('');
+  const [momoError, setMomoError] = useState('');
+  const [needsAuth, setNeedsAuth] = useState(false);
 
   useEffect(() => {
     setIsMounted(true);
@@ -318,81 +324,236 @@ export default function PlayArenaPage() {
       alert('Please enter a valid stake amount.');
       return;
     }
+    setMomoStep('form');
+    setMomoReference('');
+    setMomoOtp('');
+    setMomoPromptText('');
+    setMomoError('');
+    setNeedsAuth(false);
     setIsPaymentModalOpen(true);
   };
 
+  const finalizeTicketAfterPayment = (paymentRef: string) => {
+    const bookingCode = `BK-${Math.floor(100000 + Math.random() * 900000)}`;
+    const currentUser = momoNumber ? `${momoProvider} (${momoNumber})` : 'Customer';
+
+    const ticketNumbers = selectedGameType === 'Banker'
+      ? [bankerNumber]
+      : selectedNumbers;
+
+    const now = new Date();
+    const timestampString = now.toLocaleString('en-US', {
+      month: 'numeric',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    const newTicket = {
+      id: `#TKT-${Math.floor(1000 + Math.random() * 9000)}`,
+      bookingCode: bookingCode,
+      paymentReference: paymentRef,
+      username: currentUser,
+      customerPhone: momoNumber,
+      gameType: selectedGameType,
+      gameName: selectedDraw,
+      numbers: ticketNumbers,
+      bankerNumber: selectedGameType === 'Banker' ? bankerNumber : null,
+      secondaryNumbers: [],
+      stakePerLine: stakePerLine,
+      lines: totalLines,
+      total: finalPayable,
+      originalTotal: baseTotalStake,
+      discount: discountAmount,
+      minWin: minWin,
+      maxWin: maxWin,
+      date: new Date().toLocaleDateString(),
+      createdAt: timestampString,
+      closingTime: closingTime,
+      status: 'Active',
+      paymentMethod: `${momoProvider} MoMo (${momoNumber}) via Paystack`
+    };
+
+    const currentUserKey = localStorage.getItem('active_username') || 'customer_user';
+    const storageKey = `user_tickets_${currentUserKey}`;
+    const existingUserTickets = JSON.parse(localStorage.getItem(storageKey) || '[]');
+    localStorage.setItem(storageKey, JSON.stringify([newTicket, ...existingUserTickets]));
+
+    const generalTickets = JSON.parse(localStorage.getItem('gen z lotto tickets') || '[]');
+    localStorage.setItem('gen z lotto tickets', JSON.stringify([newTicket, ...generalTickets]));
+
+    const masterLedger = JSON.parse(localStorage.getItem('admin_all_tickets') || '[]');
+    localStorage.setItem('admin_all_tickets', JSON.stringify([newTicket, ...masterLedger]));
+
+    setIsProcessing(false);
+    setIsPaymentModalOpen(false);
+    setMomoStep('form');
+    setSelectedNumbers([]);
+    setBankerNumber(null);
+
+    alert(`Paystack MoMo payment confirmed! Booking Code: ${bookingCode}`);
+    window.location.href = '/customer/tickets';
+  };
+
+  const checkMomoPaymentStatus = async (refToCheck: string) => {
+    if (!refToCheck) return false;
+    try {
+      const res = await fetch('/api/wallet/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference: refToCheck }),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        finalizeTicketAfterPayment(refToCheck);
+        return true;
+      }
+
+      if (data.status === 'failed') {
+        setMomoError(data?.errors?.[0] || 'Mobile Money payment failed or was declined.');
+        setMomoStep('form');
+        return true;
+      }
+    } catch {
+      // Keep waiting during transient network errors
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (!isPaymentModalOpen || momoStep !== 'awaiting_pin' || !momoReference) {
+      return;
+    }
+
+    let stopped = false;
+    let attempts = 0;
+
+    const interval = setInterval(async () => {
+      if (stopped) return;
+      attempts += 1;
+      const done = await checkMomoPaymentStatus(momoReference);
+      if (done || attempts >= 45) {
+        stopped = true;
+        clearInterval(interval);
+        if (!done && attempts >= 45) {
+          setMomoError('Approval timed out after 3 minutes. If you already approved on your phone, click "Check Status".');
+        }
+      }
+    }, 4000);
+
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+    };
+  }, [isPaymentModalOpen, momoStep, momoReference]);
+
+  const handlePaystackMomoNextStep = (data: any) => {
+    setMomoReference(data.reference);
+    if (data.status === 'success') {
+      finalizeTicketAfterPayment(data.reference);
+      return;
+    }
+    if (data.status === 'send_otp') {
+      setMomoPromptText(data.displayText || 'Enter the OTP code sent to your phone.');
+      setMomoStep('otp');
+      return;
+    }
+    setMomoPromptText(
+      data.displayText ||
+        'Approve the Mobile Money prompt on your phone by entering your MoMo PIN.'
+    );
+    setMomoStep('awaiting_pin');
+  };
+
   const handleProcessMomoPayment = async () => {
-    if (!momoNumber || momoNumber.length < 10) {
-      alert('Please enter a valid mobile money number.');
+    setMomoError('');
+    setNeedsAuth(false);
+
+    if (!momoNumber || momoNumber.replace(/\D/g, '').length < 10) {
+      setMomoError('Please enter a valid 10-digit Ghana Mobile Money number (e.g. 0544893582).');
+      return;
+    }
+
+    const amountMinor = Math.round(finalPayable * 100);
+    if (amountMinor < 100) {
+      setMomoError('Minimum Paystack Mobile Money payment is GH₵ 1.00.');
       return;
     }
 
     setIsProcessing(true);
 
     try {
-      const bookingCode = `BK-${Math.floor(100000 + Math.random() * 900000)}`;
-      const currentUser = momoNumber ? `${momoProvider} (${momoNumber})` : 'Customer';
-
-      const ticketNumbers = selectedGameType === 'Banker' 
-        ? [bankerNumber] 
-        : selectedNumbers;
-
-      const now = new Date();
-      const timestampString = now.toLocaleString('en-US', {
-        month: 'numeric',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true
+      const ticketNumbers = selectedGameType === 'Banker' ? [bankerNumber] : selectedNumbers;
+      const res = await fetch('/api/payments/momo/charge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: momoNumber,
+          provider: momoProvider,
+          amountMinor,
+          betDetails: {
+            drawName: selectedDraw,
+            gameType: selectedGameType,
+            numbers: ticketNumbers,
+            lines: totalLines,
+            stakePerLine,
+          },
+        }),
       });
 
-      const newTicket = {
-        id: `#TKT-${Math.floor(1000 + Math.random() * 9000)}`,
-        bookingCode: bookingCode,
-        username: currentUser,
-        customerPhone: momoNumber,
-        gameType: selectedGameType,
-        gameName: selectedDraw,
-        numbers: ticketNumbers,
-        bankerNumber: selectedGameType === 'Banker' ? bankerNumber : null,
-        secondaryNumbers: [],
-        stakePerLine: stakePerLine,
-        lines: totalLines,
-        total: finalPayable,
-        originalTotal: baseTotalStake,
-        discount: discountAmount,
-        minWin: minWin,
-        maxWin: maxWin,
-        date: new Date().toLocaleDateString(),
-        createdAt: timestampString,
-        closingTime: closingTime,
-        status: 'Active',
-        paymentMethod: `${momoProvider} Momo (${momoNumber})`
-      };
+      if (res.status === 401) {
+        setNeedsAuth(true);
+        setMomoError('Please sign in first to authorize Mobile Money payments.');
+        return;
+      }
 
-      const currentUserKey = localStorage.getItem('active_username') || 'customer_user';
-      const storageKey = `user_tickets_${currentUserKey}`;
-      const existingUserTickets = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      localStorage.setItem(storageKey, JSON.stringify([newTicket, ...existingUserTickets]));
+      const data = await res.json();
 
-      const generalTicketsKey = 'gen_z_lotto_tickets';
-      const existingGeneralTickets = JSON.parse(localStorage.getItem(generalTicketsKey) || '[]');
-      localStorage.setItem(generalTicketsKey, JSON.stringify([newTicket, ...existingGeneralTickets]));
+      if (!res.ok || !data.success) {
+        setMomoError(data?.errors?.[0] || 'Paystack could not trigger Mobile Money prompt.');
+        return;
+      }
 
-      const masterLedger = JSON.parse(localStorage.getItem('admin_all_tickets') || '[]');
-      localStorage.setItem('admin_all_tickets', JSON.stringify([newTicket, ...masterLedger]));
-
-      setIsProcessing(false);
-      setIsPaymentModalOpen(false);
-      setSelectedNumbers([]);
-      setBankerNumber(null);
-
-      alert(`Payment successful! Your Booking Code is: ${bookingCode}`);
-      window.location.href = '/customer/tickets';
+      handlePaystackMomoNextStep(data);
     } catch (error: any) {
+      setMomoError(error?.message || 'Network error while contacting Paystack.');
+    } finally {
       setIsProcessing(false);
-      alert(error.message || 'An error occurred during payment processing.');
+    }
+  };
+
+  const handleSubmitMomoOtp = async () => {
+    setMomoError('');
+    if (!momoOtp.trim() || momoOtp.trim().length < 4) {
+      setMomoError('Please enter the OTP code sent to your phone.');
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const res = await fetch('/api/payments/momo/submit-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reference: momoReference,
+          otp: momoOtp.trim(),
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        setMomoError(data?.errors?.[0] || 'Invalid OTP code. Please try again.');
+        return;
+      }
+
+      handlePaystackMomoNextStep(data);
+    } catch (error: any) {
+      setMomoError(error?.message || 'Network error while verifying OTP.');
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -627,10 +788,19 @@ export default function PlayArenaPage() {
 
       {isPaymentModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-zinc-950 border border-amber-500/30 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-6">
+          <div className="bg-zinc-950 border border-amber-500/30 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-black text-white uppercase tracking-wider">Mobile Money Checkout</h3>
-              <button onClick={() => setIsPaymentModalOpen(false)} className="text-zinc-400 hover:text-white font-bold cursor-pointer">✕</button>
+              <button
+                onClick={() => {
+                  setIsPaymentModalOpen(false);
+                  setMomoStep('form');
+                  setMomoError('');
+                }}
+                className="text-zinc-400 hover:text-white font-bold cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
 
             <div className="bg-zinc-900/80 p-4 rounded-2xl border border-zinc-800 space-y-2 text-xs">
@@ -641,43 +811,116 @@ export default function PlayArenaPage() {
               <div className="flex justify-between text-zinc-400"><span>Final Payable:</span> <span className="text-amber-400 font-black text-sm">GH¢ {finalPayable.toFixed(2)}</span></div>
             </div>
 
-            <div className="space-y-3">
-              <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Select Mobile Network</label>
-              <div className="grid grid-cols-2 gap-3">
-                {['MTN', 'Telecel'].map((prov) => (
-                  <button
-                    key={prov}
-                    onClick={() => setMomoProvider(prov)}
-                    className={`py-2.5 rounded-xl text-xs font-black border transition cursor-pointer ${
-                      momoProvider === prov
-                        ? 'bg-amber-400 border-amber-400 text-black'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-300'
-                    }`}
+            {momoError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs font-semibold space-y-2">
+                <p>{momoError}</p>
+                {needsAuth && (
+                  <a
+                    href="/auth/login?from=/customer/play"
+                    className="inline-block px-4 py-2 rounded-lg bg-amber-400 text-black font-black uppercase text-[11px]"
                   >
-                    {prov} MoMo
-                  </button>
-                ))}
+                    Sign In to Continue
+                  </a>
+                )}
               </div>
-            </div>
+            )}
 
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Mobile Number</label>
-              <input
-                type="text"
-                placeholder="024XXXXXXX"
-                value={momoNumber}
-                onChange={(e) => setMomoNumber(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white font-bold focus:outline-none focus:border-amber-400"
-              />
-            </div>
+            {momoStep === 'form' && (
+              <>
+                <div className="space-y-3">
+                  <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Select Mobile Network</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'MTN', label: 'MTN MoMo' },
+                      { id: 'Telecel', label: 'Telecel' },
+                      { id: 'AT', label: 'AT Money' },
+                    ].map((prov) => (
+                      <button
+                        key={prov.id}
+                        type="button"
+                        onClick={() => setMomoProvider(prov.id)}
+                        className={`py-2.5 rounded-xl text-xs font-black border transition cursor-pointer ${
+                          momoProvider === prov.id
+                            ? 'bg-amber-400 border-amber-400 text-black'
+                            : 'bg-zinc-900 border-zinc-800 text-zinc-300'
+                        }`}
+                      >
+                        {prov.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            <button
-              onClick={handleProcessMomoPayment}
-              disabled={isProcessing}
-              className="w-full py-4 bg-amber-400 hover:bg-amber-300 text-black font-black text-xs uppercase tracking-wider rounded-2xl transition disabled:opacity-50 cursor-pointer"
-            >
-              {isProcessing ? 'Processing Payment...' : `Authorize GH¢ ${finalPayable.toFixed(2)}`}
-            </button>
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Mobile Number</label>
+                  <input
+                    type="tel"
+                    placeholder="054XXXXXXX"
+                    value={momoNumber}
+                    onChange={(e) => setMomoNumber(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white font-bold focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <button
+                  onClick={handleProcessMomoPayment}
+                  disabled={isProcessing}
+                  className="w-full py-4 bg-amber-400 hover:bg-amber-300 text-black font-black text-xs uppercase tracking-wider rounded-2xl transition disabled:opacity-50 cursor-pointer"
+                >
+                  {isProcessing ? 'Triggering Paystack MoMo...' : `Authorize GH¢ ${finalPayable.toFixed(2)}`}
+                </button>
+              </>
+            )}
+
+            {momoStep === 'otp' && (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                  {momoPromptText}
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Enter SMS OTP Code</label>
+                  <input
+                    type="text"
+                    placeholder="Enter OTP code..."
+                    value={momoOtp}
+                    onChange={(e) => setMomoOtp(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white font-bold tracking-widest focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <button
+                  onClick={handleSubmitMomoOtp}
+                  disabled={isProcessing}
+                  className="w-full py-4 bg-amber-400 hover:bg-amber-300 text-black font-black text-xs uppercase tracking-wider rounded-2xl transition disabled:opacity-50 cursor-pointer"
+                >
+                  {isProcessing ? 'Verifying OTP...' : 'Submit OTP & Trigger MoMo Prompt'}
+                </button>
+              </div>
+            )}
+
+            {momoStep === 'awaiting_pin' && (
+              <div className="space-y-4 text-center">
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                  <div className="text-sm font-black text-amber-400 uppercase">Check Your Phone</div>
+                  <p className="text-xs text-zinc-200">{momoPromptText}</p>
+                  <p className="text-[11px] font-mono text-zinc-400">Ref: {momoReference}</p>
+                </div>
+                <button
+                  onClick={() => checkMomoPaymentStatus(momoReference)}
+                  className="w-full py-3.5 bg-amber-400 hover:bg-amber-300 text-black font-black text-xs uppercase tracking-wider rounded-2xl transition cursor-pointer"
+                >
+                  I&apos;ve Approved — Check Status
+                </button>
+                <button
+                  onClick={() => {
+                    setMomoStep('form');
+                    setMomoError('');
+                  }}
+                  className="w-full py-2.5 bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                >
+                  Use Another Number
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

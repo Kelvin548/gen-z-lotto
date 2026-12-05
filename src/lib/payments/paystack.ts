@@ -28,6 +28,66 @@ export interface PaystackVerifiedData {
   metadata?: Record<string, any> | null;
 }
 
+export type PaystackMoMoProviderCode = "mtn" | "vod" | "atl";
+
+export interface ChargeMobileMoneyInput {
+  email: string;
+  amountMinor: number;
+  reference: string;
+  phone: string;
+  provider: PaystackMoMoProviderCode;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PaystackChargeStepResult {
+  reference: string;
+  status: string;
+  displayText: string;
+  amount?: number;
+  currency?: string;
+  id?: number;
+  channel?: string;
+}
+
+export function normalizeGhanaMomoPhone(rawPhone: string): string {
+  const cleaned = rawPhone.replace(/[\s\-()]/g, "");
+  if (/^0[235][0-9]{8}$/.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^\+233[235][0-9]{8}$/.test(cleaned)) {
+    return `0${cleaned.slice(4)}`;
+  }
+  if (/^233[235][0-9]{8}$/.test(cleaned)) {
+    return `0${cleaned.slice(3)}`;
+  }
+  throw new Error(
+    "INVALID_MOMO_PHONE: Enter a valid 10-digit Ghana Mobile Money number (e.g. 0544893582)."
+  );
+}
+
+export function mapMomoProviderToPaystack(
+  provider: string
+): PaystackMoMoProviderCode {
+  const normalized = provider.trim().toLowerCase();
+  if (normalized === "mtn") return "mtn";
+  if (
+    normalized === "telecel" ||
+    normalized === "vodafone" ||
+    normalized === "vod"
+  ) {
+    return "vod";
+  }
+  if (
+    normalized === "at" ||
+    normalized === "airteltigo" ||
+    normalized === "atl" ||
+    normalized === "tgo"
+  ) {
+    return "atl";
+  }
+  throw new Error(`UNSUPPORTED_MOMO_PROVIDER:${provider}`);
+}
+
 export function getPaystackSecretKey(): string {
   const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
   if (!secret) {
@@ -153,4 +213,80 @@ export async function verifyPaystackTransaction(
   }
 
   return payload.data as PaystackVerifiedData;
+}
+
+async function postPaystackChargeStep(
+  endpoint: string,
+  body: Record<string, unknown>,
+  fallbackReference?: string
+): Promise<PaystackChargeStepResult> {
+  const secretKey = getPaystackSecretKey();
+
+  const response = await fetch(`${PAYSTACK_BASE_URL}${endpoint}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  const payload = await response.json().catch(() => null);
+
+  if (!response.ok || !payload?.status || !payload?.data) {
+    const message =
+      payload?.data?.message ||
+      payload?.message ||
+      `Paystack mobile money request failed (${response.status})`;
+    throw new Error(message);
+  }
+
+  const d = payload.data;
+  return {
+    reference: d.reference || fallbackReference || "",
+    status: d.status || "pending",
+    displayText:
+      d.display_text ||
+      d.gateway_response ||
+      payload.message ||
+      "Follow the prompt on your mobile phone to authorize payment.",
+    amount: typeof d.amount === "number" ? d.amount : undefined,
+    currency: d.currency,
+    id: d.id,
+    channel: d.channel,
+  };
+}
+
+export async function chargePaystackMobileMoney(
+  input: ChargeMobileMoneyInput
+): Promise<PaystackChargeStepResult> {
+  return postPaystackChargeStep(
+    "/charge",
+    {
+      email: input.email,
+      amount: input.amountMinor,
+      currency: "GHS",
+      reference: input.reference,
+      mobile_money: {
+        phone: input.phone,
+        provider: input.provider,
+      },
+      metadata: input.metadata ?? {},
+    },
+    input.reference
+  );
+}
+
+export async function submitPaystackChargeOtp(params: {
+  reference: string;
+  otp: string;
+}): Promise<PaystackChargeStepResult> {
+  return postPaystackChargeStep(
+    "/charge/submit_otp",
+    {
+      otp: params.otp,
+      reference: params.reference,
+    },
+    params.reference
+  );
 }
