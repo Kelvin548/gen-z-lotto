@@ -147,10 +147,6 @@ export default function PlayArenaPage() {
 
   const stakeOptions = [10, 20, 50, 89];
 
-  if (!isMounted) {
-    return null; 
-  }
-
   const handleDrawChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const drawName = e.target.value;
     setSelectedDraw(drawName);
@@ -556,6 +552,10 @@ export default function PlayArenaPage() {
       setIsProcessing(false);
     }
   };
+
+  if (!isMounted) {
+    return null;
+  }
 
   return (
     <div className="space-y-6 relative z-10">
