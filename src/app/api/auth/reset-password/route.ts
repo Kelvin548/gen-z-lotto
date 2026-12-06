@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { globalOtpStore } from '../forgot-password/route';
 import { prisma } from '@/lib/db/prisma';
 import { normalizePhoneNumber } from '@/lib/auth/phone';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '@/lib/auth/password';
 
 export async function POST(req: Request) {
   try {
@@ -48,13 +48,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'No account found with this phone number in the database.' }, { status: 404 });
     }
 
-    // 1. Hash the new password securely
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    // 1. Hash the new password securely using Argon2id (matching login verification)
+    const hashedPassword = await hashPassword(newPassword);
 
-    // 2. Update the user's password safely using their unique database ID
+    // 2. Update the user's password and clear any temporary login lockout
     await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash: hashedPassword },
+      data: {
+        passwordHash: hashedPassword,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        status: user.status === 'LOCKED' ? 'ACTIVE' : user.status,
+      },
     });
 
     // 3. Clear the used OTP
