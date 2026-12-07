@@ -157,8 +157,9 @@ export async function POST(request: Request) {
         },
       });
 
+      let ticketInfo: { id: string | null; bookingCode: string } | null = null;
       if (chargeResult.status === "success") {
-        await PaystackDepositService.completeDeposit({
+        const depositResult = await PaystackDepositService.completeDeposit({
           reference: chargeResult.reference,
           amountMinor: BigInt(chargeResult.amount ?? amountMinor),
           currency: chargeResult.currency || "GHS",
@@ -173,6 +174,12 @@ export async function POST(request: Request) {
           },
           expectedUserId: userId,
         });
+        if (depositResult?.bookingCode) {
+          ticketInfo = {
+            id: depositResult.ticketId ?? null,
+            bookingCode: depositResult.bookingCode,
+          };
+        }
       }
 
       return NextResponse.json(
@@ -181,6 +188,7 @@ export async function POST(request: Request) {
           reference: chargeResult.reference,
           status: chargeResult.status,
           displayText: chargeResult.displayText,
+          ticket: ticketInfo,
         },
         { status: 200 }
       );

@@ -6,6 +6,10 @@ import {
   WalletStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import {
+  PaidBetDetails,
+  TicketBookingService,
+} from "@/services/ticket-booking.service";
 
 export interface CompletePaystackDepositInput {
   reference: string;
@@ -23,12 +27,40 @@ export interface CompletePaystackDepositResult {
   reference: string;
   amountMinor: bigint;
   availableBalanceMinor: bigint;
+  ticketId?: string | null;
+  bookingCode?: string | null;
+}
+
+function extractBetContext(
+  txMetadata?: Record<string, unknown> | null,
+  inputMetadata?: Record<string, unknown> | null
+): {
+  betDetails: PaidBetDetails | null;
+  momoPhone: string | null;
+  momoProvider: string | null;
+} {
+  const merged = {
+    ...(txMetadata || {}),
+    ...(inputMetadata || {}),
+  } as Record<string, any>;
+
+  const betDetails =
+    merged.betDetails && typeof merged.betDetails === "object"
+      ? (merged.betDetails as PaidBetDetails)
+      : null;
+
+  return {
+    betDetails,
+    momoPhone: typeof merged.momoPhone === "string" ? merged.momoPhone : null,
+    momoProvider:
+      typeof merged.momoProvider === "string" ? merged.momoProvider : null,
+  };
 }
 
 export class PaystackDepositService {
   /**
-   * Atomically and idempotently credits a user's wallet for a verified Paystack deposit.
-   * Safe against concurrent callback + webhook deliveries via atomic status-guarded updateMany.
+   * Atomically and idempotently credits a user's wallet for a verified Paystack deposit,
+   * and automatically records a database Ticket if `betDetails` metadata is attached.
    */
   static async completeDeposit(
     input: CompletePaystackDepositInput
@@ -41,8 +73,19 @@ export class PaystackDepositService {
       throw new Error("INVALID_AMOUNT");
     }
 
+    let depositOutcome: {
+      alreadyProcessed: boolean;
+      transactionId: string;
+      reference: string;
+      amountMinor: bigint;
+      availableBalanceMinor: bigint;
+      userId: string;
+      walletId: string;
+      txMetadata: Record<string, unknown> | null;
+    };
+
     try {
-      return await prisma.$transaction(async (tx) => {
+      depositOutcome = await prisma.$transaction(async (tx) => {
         const existingTx = await tx.financialTransaction.findUnique({
           where: { reference: input.reference },
         });
@@ -83,13 +126,16 @@ export class PaystackDepositService {
         }
 
         if (existingTx) {
+          const existingMeta =
+            (existingTx.metadata as Record<string, unknown>) || null;
+
           if (existingTx.amountMinor !== input.amountMinor) {
             await tx.financialTransaction.update({
               where: { id: existingTx.id },
               data: {
                 status: FinancialTransactionStatus.FAILED,
                 metadata: {
-                  ...((existingTx.metadata as Record<string, unknown>) || {}),
+                  ...(existingMeta || {}),
                   error: "AMOUNT_MISMATCH",
                   expectedMinor: existingTx.amountMinor.toString(),
                   receivedMinor: input.amountMinor.toString(),
@@ -110,10 +156,21 @@ export class PaystackDepositService {
               reference: existingTx.reference,
               amountMinor: existingTx.amountMinor,
               availableBalanceMinor: wallet.availableBalanceMinor,
+              userId: resolvedUserId,
+              walletId: wallet.id,
+              txMetadata: existingMeta,
             };
           }
 
-          // Atomic guard ensures at most one concurrent worker transitions to COMPLETED
+          // Merge metadata so betDetails stored on PENDING tx is never overwritten
+          const mergedMeta =
+            existingMeta || input.metadata
+              ? ({
+                  ...(existingMeta || {}),
+                  ...(input.metadata || {}),
+                } as Prisma.InputJsonValue)
+              : undefined;
+
           const claimed = await tx.financialTransaction.updateMany({
             where: {
               id: existingTx.id,
@@ -123,9 +180,7 @@ export class PaystackDepositService {
               status: FinancialTransactionStatus.COMPLETED,
               providerRef: input.providerRef ?? existingTx.providerRef,
               paymentProvider: input.channel || "PAYSTACK",
-              metadata: (input.metadata ?? existingTx.metadata ?? undefined) as
-                | Prisma.InputJsonValue
-                | undefined,
+              metadata: mergedMeta,
             },
           });
 
@@ -136,6 +191,9 @@ export class PaystackDepositService {
               reference: existingTx.reference,
               amountMinor: existingTx.amountMinor,
               availableBalanceMinor: wallet.availableBalanceMinor,
+              userId: resolvedUserId,
+              walletId: wallet.id,
+              txMetadata: existingMeta,
             };
           }
 
@@ -187,6 +245,9 @@ export class PaystackDepositService {
             reference: existingTx.reference,
             amountMinor: input.amountMinor,
             availableBalanceMinor: updatedWallet.availableBalanceMinor,
+            userId: resolvedUserId,
+            walletId: wallet.id,
+            txMetadata: existingMeta,
           };
         }
 
@@ -256,10 +317,12 @@ export class PaystackDepositService {
           reference: createdTx.reference,
           amountMinor: input.amountMinor,
           availableBalanceMinor: updatedWallet.availableBalanceMinor,
+          userId: resolvedUserId,
+          walletId: wallet.id,
+          txMetadata: input.metadata || null,
         };
       });
     } catch (error) {
-      // Handle race condition when two concurrent requests insert the same reference simultaneously
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === "P2002"
@@ -271,16 +334,64 @@ export class PaystackDepositService {
           const wallet = await prisma.wallet.findUnique({
             where: { userId: existing.actorId },
           });
-          return {
+          depositOutcome = {
             alreadyProcessed: true,
             transactionId: existing.id,
             reference: existing.reference,
             amountMinor: existing.amountMinor,
             availableBalanceMinor: wallet?.availableBalanceMinor ?? 0n,
+            userId: existing.actorId,
+            walletId: wallet?.id ?? "",
+            txMetadata: (existing.metadata as Record<string, unknown>) || null,
           };
+        } else {
+          throw error;
         }
+      } else {
+        throw error;
       }
-      throw error;
     }
+
+    const { betDetails, momoPhone, momoProvider } = extractBetContext(
+      depositOutcome.txMetadata,
+      input.metadata
+    );
+
+    let ticketId: string | null = null;
+    let bookingCode: string | null = null;
+
+    if (betDetails && depositOutcome.walletId) {
+      const ticketResult = await TicketBookingService.recordPaidTicket({
+        paymentReference: depositOutcome.reference,
+        depositTransactionId: depositOutcome.transactionId,
+        userId: depositOutcome.userId,
+        walletId: depositOutcome.walletId,
+        amountMinor: depositOutcome.amountMinor,
+        betDetails,
+        momoPhone,
+        momoProvider,
+      });
+      ticketId = ticketResult.ticketId;
+      bookingCode = ticketResult.bookingCode;
+
+      const latestWallet = await prisma.wallet.findUnique({
+        where: { id: depositOutcome.walletId },
+        select: { availableBalanceMinor: true },
+      });
+      if (latestWallet) {
+        depositOutcome.availableBalanceMinor =
+          latestWallet.availableBalanceMinor;
+      }
+    }
+
+    return {
+      alreadyProcessed: depositOutcome.alreadyProcessed,
+      transactionId: depositOutcome.transactionId,
+      reference: depositOutcome.reference,
+      amountMinor: depositOutcome.amountMinor,
+      availableBalanceMinor: depositOutcome.availableBalanceMinor,
+      ticketId,
+      bookingCode,
+    };
   }
 }

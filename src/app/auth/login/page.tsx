@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
-// Your designated admin numbers (both international and local formats)
 const ADMIN_NUMBERS = [
   '+233544893582', '0544893582',
   '+233597984108', '0597984108',
@@ -39,18 +38,22 @@ export default function LoginPage() {
 
       setMessage('✅ Login successful! Redirecting...');
 
-      // Check if the user is an admin from API response or hardcoded list
       const cleanPhone = phone.trim();
       const isAdmin = data.isAdmin || data.role === 'ADMIN' || ADMIN_NUMBERS.includes(cleanPhone);
 
-      // Route admins to admin dashboard, regular users to customer dashboard
+      const params = new URLSearchParams(window.location.search);
+      const from = params.get('from');
+      const safeFrom = from && from.startsWith('/') && !from.startsWith('//') ? from : null;
+
       setTimeout(() => {
-        if (isAdmin) {
+        if (safeFrom) {
+          router.push(safeFrom);
+        } else if (isAdmin) {
           router.push('/admin/dashboard');
         } else {
-          router.push('/dashboard');
+          router.push('/customer/dashboard');
         }
-      }, 1000);
+      }, 600);
     } catch (err: any) {
       setMessage(`❌ ${err.message}`);
     } finally {
@@ -60,14 +63,10 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-black flex items-center justify-center p-4 relative overflow-hidden text-white">
-      {/* Background ambient gold lighting */}
       <div className="absolute -top-40 -left-40 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-yellow-600/10 rounded-full blur-3xl pointer-events-none" />
 
-      {/* Transparent Frosted Glass Card Container with Gold Border Glow */}
       <div className="w-full max-w-md bg-zinc-950/40 backdrop-blur-2xl border border-amber-500/30 rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.8)] p-8 relative z-10 ring-1 ring-amber-500/20">
-        
-        {/* Header with Logo */}
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-zinc-900 border border-amber-500/40 shadow-lg shadow-amber-500/10 mb-3 overflow-hidden">
             {!logoError ? (
@@ -87,7 +86,6 @@ export default function LoginPage() {
           <p className="text-xs text-zinc-400 mt-1">Log in to your account</p>
         </div>
 
-        {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
@@ -136,16 +134,14 @@ export default function LoginPage() {
           </button>
         </form>
 
-        {/* Feedback Message */}
         {message && (
           <div className="mt-4 p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 text-center text-xs font-medium text-amber-300">
             {message}
           </div>
         )}
 
-        {/* Footer Register Link */}
         <p className="text-center text-xs text-zinc-500 mt-6">
-          Don't have an account?{' '}
+          Don&apos;t have an account?{' '}
           <Link href="/auth/register" className="text-amber-400 hover:text-amber-300 font-semibold transition-colors">
             Create account
           </Link>

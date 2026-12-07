@@ -7,9 +7,11 @@ import Link from 'next/link';
 function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const phone = searchParams.get('phone') || '';
+  const initialPhone = searchParams.get('phone') || '';
+  const initialOtp = searchParams.get('otp') || '';
 
-  const [otp, setOtp] = useState('');
+  const [phone, setPhone] = useState(initialPhone);
+  const [otp, setOtp] = useState(initialOtp);
   const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -35,7 +37,7 @@ function ResetPasswordForm() {
       }
 
       setMessage('✅ Password reset successful! Redirecting...');
-      setTimeout(() => router.push('/auth/login'), 2000);
+      setTimeout(() => router.push('/auth/login'), 1500);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -47,12 +49,11 @@ function ResetPasswordForm() {
     <div className="min-h-screen bg-black flex items-center justify-center p-4 relative overflow-hidden text-white">
       <div className="w-full max-w-md bg-zinc-950/40 backdrop-blur-2xl border border-amber-500/30 rounded-3xl p-8 relative z-10 shadow-[0_0_50px_rgba(0,0,0,0.8)]">
         <div className="text-center mb-6">
-          {/* Logo Container */}
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-zinc-900 border border-amber-500/40 mb-3 overflow-hidden shadow-lg shadow-amber-500/10">
-            <img 
-              src="/logo.png" 
-              alt="Gen Z Lotto Logo" 
-              className="w-full h-full object-cover" 
+            <img
+              src="/logo.png"
+              alt="Gen Z Lotto Logo"
+              className="w-full h-full object-cover"
             />
           </div>
 
@@ -60,7 +61,7 @@ function ResetPasswordForm() {
             RESET <span className="text-white">PASSWORD</span>
           </h2>
           <p className="text-xs text-zinc-400 mt-1">
-            Enter the SMS code sent to your phone and your new password
+            Enter your OTP code and your new password
           </p>
         </div>
 
@@ -83,14 +84,17 @@ function ResetPasswordForm() {
             <input
               type="text"
               value={phone}
-              disabled
-              className="w-full rounded-xl bg-zinc-900/40 border border-zinc-800 p-3.5 text-zinc-400 text-sm cursor-not-allowed"
+              onChange={(e) => setPhone(e.target.value)}
+              disabled={Boolean(initialPhone)}
+              placeholder="e.g. 0544893582"
+              required
+              className="w-full rounded-xl bg-zinc-900/40 border border-zinc-800 p-3.5 text-zinc-200 text-sm disabled:text-zinc-400 disabled:cursor-not-allowed focus:outline-none focus:border-amber-400"
             />
           </div>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
-              SMS OTP Code
+              OTP Code
             </label>
             <input
               type="text"
@@ -109,10 +113,11 @@ function ResetPasswordForm() {
             </label>
             <input
               type="password"
-              placeholder="••••••••"
+              placeholder="Minimum 8 characters"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               required
+              minLength={8}
               className="w-full rounded-xl bg-zinc-900/60 border border-zinc-800 p-3.5 text-white placeholder-zinc-600 text-sm focus:outline-none focus:border-amber-400"
             />
           </div>

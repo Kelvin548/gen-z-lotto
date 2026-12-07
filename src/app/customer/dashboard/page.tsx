@@ -1,25 +1,26 @@
-// src/app/customer/dashboard/page.tsx
 'use client';
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 
 export default function CustomerDashboardPage() {
-  const [user, setUser] = useState<any>(null);
+  const [balanceGhs, setBalanceGhs] = useState<string>('0.00');
   const [draws, setDraws] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function loadData() {
       try {
-        const [userRes, drawsRes] = await Promise.all([
-          fetch('/api/users').catch(() => null),
+        const [walletRes, drawsRes] = await Promise.all([
+          fetch('/api/wallet', { cache: 'no-store' }).catch(() => null),
           fetch('/api/draws').catch(() => null),
         ]);
 
-        if (userRes && userRes.ok) {
-          const uData = await userRes.json();
-          setUser(Array.isArray(uData) ? uData[0] : uData?.users?.[0]);
+        if (walletRes && walletRes.ok) {
+          const wData = await walletRes.json();
+          if (wData?.success && wData.wallet) {
+            setBalanceGhs((Number(wData.wallet.availableBalanceMinor || 0) / 100).toFixed(2));
+          }
         }
 
         if (drawsRes && drawsRes.ok) {
@@ -37,7 +38,6 @@ export default function CustomerDashboardPage() {
 
   return (
     <div className="px-6 py-8 space-y-8">
-      {/* Welcome Banner */}
       <div className="p-8 rounded-3xl bg-gradient-to-r from-surface-card via-[#221B10] to-surface-card border border-yellow-500/25 card-gold-glow flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-yellow-500/10 border border-yellow-500/30 text-xs font-bold text-yellow-400 mb-3 uppercase">
@@ -54,7 +54,9 @@ export default function CustomerDashboardPage() {
         <div className="flex items-center gap-4 w-full md:w-auto">
           <div className="bg-obsidian border border-yellow-500/25 px-6 py-3 rounded-2xl flex flex-col">
             <span className="text-[10px] uppercase font-bold text-zinc-400">Available Balance</span>
-            <span className="text-2xl font-black text-yellow-400">GH₵ 5,420.00</span>
+            <span className="text-2xl font-black text-yellow-400">
+              {loading ? '...' : `GH₵ ${balanceGhs}`}
+            </span>
           </div>
           <Link href="/customer/wallet" className="px-6 py-4 rounded-2xl gold-gradient-bg text-obsidian font-bold text-sm hover:opacity-90 transition shadow-lg shadow-yellow-500/20">
             Deposit Funds
@@ -62,7 +64,6 @@ export default function CustomerDashboardPage() {
         </div>
       </div>
 
-      {/* Quick Action Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Link href="/customer/play" className="p-6 rounded-2xl bg-surface-card border border-yellow-500/20 hover:border-yellow-500/50 transition group flex items-center justify-between">
           <div>
@@ -89,7 +90,6 @@ export default function CustomerDashboardPage() {
         </Link>
       </div>
 
-      {/* Active Draws Section */}
       <div className="space-y-4">
         <h2 className="text-xl font-bold text-white flex items-center gap-2">
           <span className="w-1.5 h-6 rounded-full bg-yellow-500"></span>

@@ -56,8 +56,9 @@ export async function POST(request: Request) {
       otp: otp.trim(),
     });
 
+    let ticketInfo: { id: string | null; bookingCode: string } | null = null;
     if (otpResult.status === "success") {
-      await PaystackDepositService.completeDeposit({
+      const depositResult = await PaystackDepositService.completeDeposit({
         reference: otpResult.reference,
         amountMinor: BigInt(otpResult.amount ?? Number(existingTx.amountMinor)),
         currency: otpResult.currency || "GHS",
@@ -65,6 +66,12 @@ export async function POST(request: Request) {
         channel: otpResult.channel || "mobile_money",
         expectedUserId: auth.user.id,
       });
+      if (depositResult?.bookingCode) {
+        ticketInfo = {
+          id: depositResult.ticketId ?? null,
+          bookingCode: depositResult.bookingCode,
+        };
+      }
     }
 
     return NextResponse.json(
@@ -73,6 +80,7 @@ export async function POST(request: Request) {
         reference: otpResult.reference,
         status: otpResult.status,
         displayText: otpResult.displayText,
+        ticket: ticketInfo,
       },
       { status: 200 }
     );

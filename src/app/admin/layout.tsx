@@ -15,31 +15,29 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: '/admin/users', label: 'Users' },
     { href: '/admin/wallet', label: 'Wallet Ledger' },
     { href: '/admin/results', label: 'Results' },
-    { href: '/admin/tickets', label: 'My Tickets' },
+    { href: '/admin/tickets', label: 'All Tickets' },
   ];
 
   return (
     <div className="min-h-screen bg-black text-white flex flex-col relative overflow-x-hidden">
-      {/* Slim Master Admin Header */}
       <header className="sticky top-0 z-50 border-b border-amber-500/20 bg-zinc-950/95 backdrop-blur-xl px-4 py-2.5 shadow-xl">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Link href="/admin/dashboard" className="flex items-center gap-2 group">
-              <Image 
-                src="/logo.png" 
-                alt="Gen Z Lotto Logo" 
-                width={28} 
-                height={28} 
-                className="w-[28px] h-[28px] object-contain rounded-full border border-yellow-500/30 shadow-[0_0_10px_rgba(255,215,0,0.3)]" 
+              <Image
+                src="/logo.png"
+                alt="Gen Z Lotto Logo"
+                width={28}
+                height={28}
+                className="w-[28px] h-[28px] object-contain rounded-full border border-yellow-500/30 shadow-[0_0_10px_rgba(255,215,0,0.3)]"
               />
               <span className="text-xs font-black tracking-wider text-white flex items-center gap-1.5">
-                GEN Z LOTTO 
+                GEN Z LOTTO
                 <span className="text-yellow-400 text-[8px] px-1 py-0.2 rounded bg-yellow-500/10 border border-yellow-500/25">ADMIN</span>
               </span>
             </Link>
           </div>
 
-          {/* Desktop Nav Links */}
           <nav className="hidden lg:flex items-center gap-5">
             {adminNavLinks.map((link) => {
               const isActive = pathname === link.href;
@@ -57,7 +55,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             })}
           </nav>
 
-          {/* Right Actions & Mobile Toggle */}
           <div className="flex items-center gap-2">
             <Link
               href="/"
@@ -66,7 +63,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               Exit Admin
             </Link>
 
-            {/* Mobile Hamburger Button */}
             <button
               onClick={() => setMobileMenuOpen(true)}
               className="lg:hidden p-1.5 rounded-lg bg-zinc-900 border border-amber-500/30 text-amber-400 hover:bg-zinc-800 transition focus:outline-none"
@@ -80,10 +76,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
       </header>
 
-      {/* Mobile Slide-out Sidebar Drawer & Backdrop */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div 
+          <div
             className="fixed inset-0 bg-black/80 backdrop-blur-sm transition-opacity"
             onClick={() => setMobileMenuOpen(false)}
           />
@@ -132,7 +127,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
       )}
 
-      {/* Main Admin Page Content */}
       <main className="max-w-7xl mx-auto p-4 sm:p-6 md:p-8 flex-1 w-full">
         {children}
       </main>

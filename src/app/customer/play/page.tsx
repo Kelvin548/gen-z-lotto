@@ -329,8 +329,8 @@ export default function PlayArenaPage() {
     setIsPaymentModalOpen(true);
   };
 
-  const finalizeTicketAfterPayment = (paymentRef: string) => {
-    const bookingCode = `BK-${Math.floor(100000 + Math.random() * 900000)}`;
+  const finalizeTicketAfterPayment = (paymentRef: string, dbBookingCode?: string | null) => {
+    const bookingCode = dbBookingCode || `BK-${Math.floor(100000 + Math.random() * 900000)}`;
     const currentUser = momoNumber ? `${momoProvider} (${momoNumber})` : 'Customer';
 
     const ticketNumbers = selectedGameType === 'Banker'
@@ -404,7 +404,7 @@ export default function PlayArenaPage() {
       const data = await res.json();
 
       if (res.ok && data.success) {
-        finalizeTicketAfterPayment(refToCheck);
+        finalizeTicketAfterPayment(refToCheck, data.ticket?.bookingCode);
         return true;
       }
 
@@ -449,7 +449,7 @@ export default function PlayArenaPage() {
   const handlePaystackMomoNextStep = (data: any) => {
     setMomoReference(data.reference);
     if (data.status === 'success') {
-      finalizeTicketAfterPayment(data.reference);
+      finalizeTicketAfterPayment(data.reference, data.ticket?.bookingCode);
       return;
     }
     if (data.status === 'send_otp') {
@@ -494,8 +494,14 @@ export default function PlayArenaPage() {
             drawName: selectedDraw,
             gameType: selectedGameType,
             numbers: ticketNumbers,
+            bankerNumber: selectedGameType === 'Banker' ? bankerNumber : null,
             lines: totalLines,
             stakePerLine,
+            minWin,
+            maxWin,
+            closingTime,
+            momoPhone: momoNumber,
+            momoProvider,
           },
         }),
       });

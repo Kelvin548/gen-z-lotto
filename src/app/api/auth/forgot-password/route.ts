@@ -1,29 +1,57 @@
 import { NextResponse } from 'next/server';
-
-export const globalOtpStore = new Map<string, { otp: string; expiresAt: number }>();
+import { prisma } from '@/lib/db/prisma';
+import { normalizePhoneNumber } from '@/lib/auth/phone';
+import { createAndDeliverOTP } from '@/lib/auth/otp';
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const phone = body?.phone;
+    const phone = typeof body?.phone === 'string' ? body.phone.trim() : '';
 
     if (!phone) {
       return NextResponse.json({ error: 'Phone number is required' }, { status: 400 });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1000; // 10 mins expiry
-    globalOtpStore.set(phone, { otp, expiresAt });
+    const normalizedPhone = normalizePhoneNumber(phone);
+    const altPhone1 = phone.startsWith('0') ? '+233' + phone.slice(1) : phone;
+    const altPhone2 = phone.startsWith('+233') ? '0' + phone.slice(4) : phone;
 
-    console.log('\n========================================');
-    console.log('🔑 [GEN Z LOTTO OTP GENERATED]');
-    console.log(`📱 Phone: ${phone}`);
-    console.log(`🔢 Code: ${otp}`);
-    console.log('========================================\n');
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { phoneNumber: phone },
+          { phoneNumber: normalizedPhone },
+          { phoneNumber: altPhone1 },
+          { phoneNumber: altPhone2 },
+        ],
+      },
+      select: { id: true, phoneNumber: true },
+    });
 
-    // Return the dynamic otp in the response so the frontend displays the new code every time
-    return NextResponse.json({ success: true, message: 'OTP sent successfully', otp }, { status: 200 });
+    if (!user) {
+      return NextResponse.json(
+        { error: 'No account found with this phone number.' },
+        { status: 404 }
+      );
+    }
+
+    const result = await createAndDeliverOTP(
+      user.id,
+      user.phoneNumber,
+      'PASSWORD_RESET'
+    );
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'OTP generated successfully',
+        otp: result.rawOTP,
+      },
+      { status: 200 }
+    );
   } catch (err: any) {
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    const message = err?.message || 'Internal server error';
+    const status = message.includes('Please wait') ? 429 : 500;
+    return NextResponse.json({ error: message }, { status });
   }
 }

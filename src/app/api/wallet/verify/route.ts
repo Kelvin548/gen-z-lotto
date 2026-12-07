@@ -81,6 +81,12 @@ export async function POST(request: Request) {
       alreadyProcessed: result.alreadyProcessed,
       reference: result.reference,
       amountMinor: Number(result.amountMinor),
+      ticket: result.bookingCode
+        ? {
+            id: result.ticketId ?? null,
+            bookingCode: result.bookingCode,
+          }
+        : null,
       wallet: {
         availableBalanceMinor: Number(result.availableBalanceMinor),
       },
