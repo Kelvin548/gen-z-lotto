@@ -31,24 +31,42 @@ export async function GET() {
       },
     });
 
-    const recentDeposits = await prisma.deposit.findMany({
-      where: { userId },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-      select: {
-        id: true,
-        provider: true,
-        externalRef: true,
-        amountMinor: true,
-        status: true,
-        createdAt: true,
-        transaction: {
-          select: {
-            reference: true,
+    const [recentDeposits, recentTransactions] = await Promise.all([
+      prisma.deposit.findMany({
+        where: { userId },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          provider: true,
+          externalRef: true,
+          amountMinor: true,
+          status: true,
+          createdAt: true,
+          transaction: {
+            select: {
+              reference: true,
+            },
           },
         },
-      },
-    });
+      }),
+      prisma.financialTransaction.findMany({
+        where: { actorId: userId },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+        select: {
+          id: true,
+          reference: true,
+          type: true,
+          status: true,
+          amountMinor: true,
+          currency: true,
+          paymentProvider: true,
+          metadata: true,
+          createdAt: true,
+        },
+      }),
+    ]);
 
     return NextResponse.json({
       success: true,
@@ -66,6 +84,17 @@ export async function GET() {
         amountMinor: Number(d.amountMinor),
         status: d.status,
         createdAt: d.createdAt.toISOString(),
+      })),
+      transactions: recentTransactions.map((tx) => ({
+        id: tx.id,
+        reference: tx.reference,
+        type: tx.type,
+        status: tx.status,
+        amountMinor: Number(tx.amountMinor),
+        currency: tx.currency,
+        paymentProvider: tx.paymentProvider,
+        metadata: tx.metadata ?? null,
+        createdAt: tx.createdAt.toISOString(),
       })),
     });
   } catch (error) {

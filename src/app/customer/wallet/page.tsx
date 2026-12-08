@@ -3,24 +3,83 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 
-interface DepositItem {
+interface WalletTransactionItem {
   id: string;
   reference: string;
-  provider: string;
-  amountMinor: number;
+  type: string;
   status: string;
+  amountMinor: number;
+  currency: string;
+  paymentProvider: string | null;
+  metadata: Record<string, any> | null;
   createdAt: string;
 }
 
 const PRESET_AMOUNTS = [1, 2, 10, 50, 100];
 
+function formatTransactionLabel(tx: WalletTransactionItem): {
+  title: string;
+  isCredit: boolean;
+  subtitle: string;
+} {
+  const meta = tx.metadata || {};
+  switch (tx.type) {
+    case 'DEPOSIT':
+      return {
+        title: 'Wallet Upload / Deposit',
+        isCredit: true,
+        subtitle: tx.paymentProvider || 'PAYSTACK',
+      };
+    case 'WITHDRAWAL':
+      return {
+        title: 'Mobile Money Withdrawal',
+        isCredit: false,
+        subtitle: meta.momoPhone
+          ? `${String(meta.momoProvider || 'MoMo').toUpperCase()} • ${meta.momoPhone}`
+          : tx.paymentProvider || 'MOMO',
+      };
+    case 'BET_STAKE':
+      return {
+        title: `Bet Stake${meta.bookingCode ? ` (${meta.bookingCode})` : ''}`,
+        isCredit: false,
+        subtitle: meta.drawName
+          ? `${meta.drawName}${meta.gameType ? ` • ${meta.gameType}` : ''}`
+          : tx.paymentProvider || 'WALLET',
+      };
+    case 'WINNING_CREDIT':
+      return {
+        title: `Winning Payout${meta.bookingCode ? ` (${meta.bookingCode})` : ''}`,
+        isCredit: true,
+        subtitle: meta.momoPhone
+          ? `${String(meta.momoProvider || 'MoMo').toUpperCase()} • ${meta.momoPhone}`
+          : tx.paymentProvider || 'WINNING',
+      };
+    default:
+      return {
+        title: tx.type,
+        isCredit: false,
+        subtitle: tx.paymentProvider || 'WALLET',
+      };
+  }
+}
+
 export default function CustomerWalletPage() {
   const [balanceMinor, setBalanceMinor] = useState<number>(0);
-  const [deposits, setDeposits] = useState<DepositItem[]>([]);
+  const [transactions, setTransactions] = useState<WalletTransactionItem[]>([]);
+  const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw'>('deposit');
+
+  // Deposit state
   const [topUpAmount, setTopUpAmount] = useState<string>('');
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isSubmittingDeposit, setIsSubmittingDeposit] = useState<boolean>(false);
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
+
+  // Withdraw state
+  const [withdrawAmount, setWithdrawAmount] = useState<string>('');
+  const [withdrawPhone, setWithdrawPhone] = useState<string>('');
+  const [withdrawProvider, setWithdrawProvider] = useState<string>('MTN');
+  const [isSubmittingWithdraw, setIsSubmittingWithdraw] = useState<boolean>(false);
+
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isUnauthorized, setIsUnauthorized] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
@@ -38,7 +97,7 @@ export default function CustomerWalletPage() {
       if (res.ok && data.success) {
         setIsUnauthorized(false);
         setBalanceMinor(Number(data.wallet?.availableBalanceMinor ?? 0));
-        setDeposits(Array.isArray(data.deposits) ? data.deposits : []);
+        setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
       }
     } catch (err) {
       console.error('Failed to load wallet:', err);
@@ -73,7 +132,7 @@ export default function CustomerWalletPage() {
               type: 'success',
               text: data.alreadyProcessed
                 ? `Payment ${reference} (GH₵ ${creditedGhs}) is already credited to your wallet.`
-                : `Success! GH₵ ${creditedGhs} has been credited to your wallet.`,
+                : `Success! GH₵ ${creditedGhs} has been uploaded to your wallet.`,
             });
           } else {
             setStatusMessage({
@@ -108,13 +167,13 @@ export default function CustomerWalletPage() {
     if (isNaN(parsedGhs) || parsedGhs < 1) {
       setStatusMessage({
         type: 'error',
-        text: 'Please enter a valid amount of at least GH₵ 1.00.',
+        text: 'Please enter a valid deposit amount of at least GH₵ 1.00.',
       });
       return;
     }
 
     const amountMinor = Math.round(parsedGhs * 100);
-    setIsSubmitting(true);
+    setIsSubmittingDeposit(true);
 
     try {
       const idempotencyKey =
@@ -156,19 +215,115 @@ export default function CustomerWalletPage() {
         text: 'Network error starting Paystack checkout.',
       });
     } finally {
-      setIsSubmitting(false);
+      setIsSubmittingDeposit(false);
+    }
+  };
+
+  const handleWithdraw = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMessage(null);
+
+    const parsedGhs = parseFloat(withdrawAmount);
+    if (isNaN(parsedGhs) || parsedGhs < 1) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Minimum withdrawal is GH₵ 1.00.',
+      });
+      return;
+    }
+
+    const amountMinor = Math.round(parsedGhs * 100);
+    if (amountMinor > balanceMinor) {
+      setStatusMessage({
+        type: 'error',
+        text: `Insufficient wallet balance. Available: GH₵ ${(balanceMinor / 100).toFixed(2)}.`,
+      });
+      return;
+    }
+
+    if (!withdrawPhone.trim()) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Enter the Mobile Money number to withdraw to.',
+      });
+      return;
+    }
+
+    setIsSubmittingWithdraw(true);
+
+    try {
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `WD-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+      const res = await fetch('/api/wallet/withdraw', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amountMinor,
+          momoPhone: withdrawPhone.trim(),
+          momoProvider: withdrawProvider,
+          idempotencyKey,
+        }),
+      });
+
+      if (res.status === 401) {
+        setIsUnauthorized(true);
+        setStatusMessage({
+          type: 'error',
+          text: 'Please sign in before withdrawing funds.',
+        });
+        return;
+      }
+
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        setStatusMessage({
+          type: 'error',
+          text: data?.errors?.[0] || 'Failed to process withdrawal.',
+        });
+        return;
+      }
+
+      if (typeof data.wallet?.availableBalanceMinor === 'number') {
+        setBalanceMinor(data.wallet.availableBalanceMinor);
+      }
+      setWithdrawAmount('');
+      setStatusMessage({
+        type: 'success',
+        text: data.message || 'Withdrawal request submitted successfully!',
+      });
+      await loadWallet();
+    } catch {
+      setStatusMessage({
+        type: 'error',
+        text: 'Network error while submitting withdrawal.',
+      });
+    } finally {
+      setIsSubmittingWithdraw(false);
     }
   };
 
   const formattedBalance = (balanceMinor / 100).toFixed(2);
+  const balanceGhs = balanceMinor / 100;
 
   return (
     <div className="space-y-6 relative z-10 max-w-4xl mx-auto">
-      <div>
-        <h2 className="text-3xl font-black tracking-tight text-white mb-1">My Wallet</h2>
-        <p className="text-xs text-zinc-400">
-          Manage your account balance and fund your gameplay securely via Paystack.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-3xl font-black tracking-tight text-white mb-1">My Wallet</h2>
+          <p className="text-xs text-zinc-400">
+            Upload funds, stake bets instantly from your balance, and withdraw to Mobile Money.
+          </p>
+        </div>
+        <Link
+          href="/customer/play"
+          className="inline-flex items-center justify-center px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-500 text-black font-black text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 hover:opacity-95 transition"
+        >
+          ⚡ Stake Bets Using Wallet →
+        </Link>
       </div>
 
       {statusMessage && (
@@ -188,7 +343,7 @@ export default function CustomerWalletPage() {
       {isUnauthorized ? (
         <div className="bg-zinc-950/80 backdrop-blur-xl border border-amber-500/30 rounded-3xl p-8 text-center space-y-4">
           <p className="text-sm font-bold text-white">
-            Sign in to view your wallet balance and deposit funds.
+            Sign in to view your wallet balance, upload funds, or withdraw.
           </p>
           <Link
             href="/auth/login?from=/customer/wallet"
@@ -200,109 +355,242 @@ export default function CustomerWalletPage() {
       ) : (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-zinc-950/80 backdrop-blur-xl border border-amber-500/40 rounded-3xl p-6 shadow-xl space-y-4">
-              <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">
-                Current Balance
-              </span>
-              <div className="text-4xl font-black text-white">
-                {isLoading ? 'Loading...' : `GH₵ ${formattedBalance}`}
+            <div className="bg-zinc-950/80 backdrop-blur-xl border border-amber-500/40 rounded-3xl p-6 shadow-xl flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">
+                    Available Balance
+                  </span>
+                  <button
+                    type="button"
+                    onClick={loadWallet}
+                    className="text-[11px] font-bold text-zinc-400 hover:text-amber-400 cursor-pointer"
+                  >
+                    ↻ Refresh
+                  </button>
+                </div>
+                <div className="text-4xl font-black text-white">
+                  {isLoading ? 'Loading...' : `GH₵ ${formattedBalance}`}
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Ready for instant 5/90 bet staking in the Play Arena or Mobile Money withdrawals.
+                </p>
               </div>
-              <p className="text-[11px] text-zinc-400">
-                Available for instant stake placements and withdrawals.
-              </p>
+
+              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-900">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('deposit')}
+                  className={`py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer ${
+                    activeTab === 'deposit'
+                      ? 'bg-amber-400 text-black'
+                      : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-amber-500/40'
+                  }`}
+                >
+                  ⬆️ Upload Money
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('withdraw')}
+                  className={`py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer ${
+                    activeTab === 'withdraw'
+                      ? 'bg-emerald-400 text-black'
+                      : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-emerald-500/40'
+                  }`}
+                >
+                  ⬇️ Withdraw
+                </button>
+              </div>
             </div>
 
             <div className="bg-zinc-950/80 backdrop-blur-xl border border-zinc-800 rounded-3xl p-6 shadow-xl space-y-4">
-              <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">
-                Fund Wallet (Paystack)
-              </span>
-
-              <div className="flex flex-wrap gap-2">
-                {PRESET_AMOUNTS.map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setTopUpAmount(String(amt))}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                      topUpAmount === String(amt)
-                        ? 'bg-amber-400 text-black border-amber-400'
-                        : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-amber-500/40'
-                    }`}
-                  >
-                    GH₵ {amt}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">
+                  {activeTab === 'deposit'
+                    ? 'Upload Funds to Wallet (Paystack)'
+                    : 'Withdraw to Mobile Money'}
+                </span>
               </div>
 
-              <form onSubmit={handleTopUp} className="space-y-3">
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-400">
-                    GH₵
-                  </span>
+              {activeTab === 'deposit' ? (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {PRESET_AMOUNTS.map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setTopUpAmount(String(amt))}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          topUpAmount === String(amt)
+                            ? 'bg-amber-400 text-black border-amber-400'
+                            : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-amber-500/40'
+                        }`}
+                      >
+                        GH₵ {amt}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleTopUp} className="space-y-3">
+                    <div className="relative">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-400">
+                        GH₵
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        placeholder="Enter amount (min GH₵ 1)..."
+                        value={topUpAmount}
+                        onChange={(e) => setTopUpAmount(e.target.value)}
+                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 pl-14 pr-4 text-white text-xs font-bold focus:outline-none focus:border-amber-400 transition-all"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isSubmittingDeposit || isVerifying}
+                      className="w-full rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-500 py-3.5 font-black text-black text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 hover:opacity-95 disabled:opacity-50 transition-all cursor-pointer"
+                    >
+                      {isSubmittingDeposit
+                        ? 'Redirecting to Paystack...'
+                        : isVerifying
+                        ? 'Verifying Payment...'
+                        : 'Upload Funds via Paystack →'}
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <form onSubmit={handleWithdraw} className="space-y-3">
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'MTN', label: 'MTN MoMo' },
+                      { id: 'Telecel', label: 'Telecel' },
+                      { id: 'AT', label: 'AT Money' },
+                    ].map((prov) => (
+                      <button
+                        key={prov.id}
+                        type="button"
+                        onClick={() => setWithdrawProvider(prov.id)}
+                        className={`py-2 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                          withdrawProvider === prov.id
+                            ? 'bg-emerald-400 text-black border-emerald-400'
+                            : 'bg-zinc-900 text-zinc-300 border-zinc-800'
+                        }`}
+                      >
+                        {prov.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <input
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    placeholder="Enter amount (min GH₵ 1)..."
-                    value={topUpAmount}
-                    onChange={(e) => setTopUpAmount(e.target.value)}
-                    className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 pl-14 pr-4 text-white text-xs font-bold focus:outline-none focus:border-amber-400 transition-all"
+                    type="tel"
+                    placeholder="MoMo Number (e.g. 054XXXXXXX)"
+                    value={withdrawPhone}
+                    onChange={(e) => setWithdrawPhone(e.target.value)}
+                    className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 px-4 text-white text-xs font-bold focus:outline-none focus:border-emerald-400 transition-all"
                   />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isSubmitting || isVerifying}
-                  className="w-full rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-500 py-3.5 font-black text-black text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 hover:opacity-95 disabled:opacity-50 transition-all"
-                >
-                  {isSubmitting
-                    ? 'Redirecting to Paystack...'
-                    : isVerifying
-                    ? 'Verifying Payment...'
-                    : 'Proceed to Paystack Checkout'}
-                </button>
-              </form>
+
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400">
+                        GH₵
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        max={balanceGhs > 0 ? balanceGhs : undefined}
+                        placeholder="Amount to withdraw..."
+                        value={withdrawAmount}
+                        onChange={(e) => setWithdrawAmount(e.target.value)}
+                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 pl-14 pr-4 text-white text-xs font-bold focus:outline-none focus:border-emerald-400 transition-all"
+                      />
+                    </div>
+                    {balanceGhs >= 1 && (
+                      <div className="flex gap-2">
+                        {[
+                          { label: '25%', val: (balanceGhs * 0.25).toFixed(2) },
+                          { label: '50%', val: (balanceGhs * 0.5).toFixed(2) },
+                          { label: 'Max', val: balanceGhs.toFixed(2) },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => setWithdrawAmount(preset.val)}
+                            className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[10px] font-bold text-zinc-300 hover:border-emerald-400/50 cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmittingWithdraw || balanceMinor < 100}
+                    className="w-full rounded-2xl bg-emerald-400 hover:bg-emerald-300 py-3.5 font-black text-black text-xs uppercase tracking-wider shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all cursor-pointer"
+                  >
+                    {isSubmittingWithdraw
+                      ? 'Processing Withdrawal...'
+                      : 'Withdraw to Mobile Money →'}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
 
           <div className="bg-zinc-950/80 backdrop-blur-xl border border-zinc-800 rounded-3xl p-6 shadow-xl space-y-4">
             <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest">
-              Recent Deposits
+              Wallet Activity &amp; Transactions
             </h3>
-            {deposits.length === 0 ? (
-              <p className="text-xs text-zinc-500">No deposits recorded yet.</p>
+            {transactions.length === 0 ? (
+              <p className="text-xs text-zinc-500">
+                No wallet transactions recorded yet. Upload funds to get started.
+              </p>
             ) : (
               <div className="space-y-2">
-                {deposits.map((dep) => (
-                  <div
-                    key={dep.id}
-                    className="flex items-center justify-between rounded-2xl bg-zinc-900/70 border border-zinc-800/80 px-4 py-3 text-xs"
-                  >
-                    <div>
-                      <div className="font-mono font-bold text-white">
-                        {dep.reference}
+                {transactions.map((tx) => {
+                  const info = formatTransactionLabel(tx);
+                  return (
+                    <div
+                      key={tx.id}
+                      className="flex items-center justify-between rounded-2xl bg-zinc-900/70 border border-zinc-800/80 px-4 py-3 text-xs gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">{info.title}</div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {info.subtitle} • {new Date(tx.createdAt).toLocaleString()}
+                        </div>
+                        <div className="text-[10px] font-mono text-zinc-500 truncate">
+                          {tx.reference}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-zinc-400">
-                        {dep.provider} • {new Date(dep.createdAt).toLocaleString()}
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-black ${
+                            info.isCredit ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {info.isCredit ? '+' : '-'}GH₵ {(tx.amountMinor / 100).toFixed(2)}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold uppercase ${
+                            tx.status === 'COMPLETED'
+                              ? 'text-emerald-400'
+                              : tx.status === 'PENDING'
+                              ? 'text-amber-300'
+                              : tx.status === 'FAILED'
+                              ? 'text-red-400'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          {tx.status}
+                        </div>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className="font-black text-amber-400">
-                        GH₵ {(dep.amountMinor / 100).toFixed(2)}
-                      </div>
-                      <div
-                        className={`text-[10px] font-bold uppercase ${
-                          dep.status === 'COMPLETED'
-                            ? 'text-emerald-400'
-                            : dep.status === 'FAILED'
-                            ? 'text-red-400'
-                            : 'text-zinc-400'
-                        }`}
-                      >
-                        {dep.status}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

@@ -1,17 +1,27 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
-
 import crypto from "crypto";
 import { z } from "zod";
-import { FinancialTransactionType, WalletStatus } from "@prisma/client";
+import {
+  FinancialTransactionStatus,
+  FinancialTransactionType,
+  Prisma,
+  WalletStatus,
+} from "@prisma/client";
+import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db/prisma";
 import { WalletService } from "@/services/wallet.service";
+import {
+  normalizeGhanaMomoPhone,
+  transferPaystackMobileMoney,
+} from "@/lib/payments/paystack";
 
 const WithdrawSchema = z.object({
   amountMinor: z
     .number()
     .int({ message: "amountMinor must be an integer." })
-    .positive({ message: "amountMinor must be greater than zero." }),
+    .min(100, { message: "Minimum withdrawal is GH₵ 1.00 (100 pesewas)." }),
+  momoPhone: z.string().trim().min(9).max(20).optional(),
+  momoProvider: z.string().trim().min(2).max(20).optional(),
   idempotencyKey: z
     .string()
     .min(8, { message: "Idempotency key must be at least 8 characters long." })
@@ -31,20 +41,44 @@ export async function POST(request: Request) {
 
     const userId = session.userId;
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const parseResult = WithdrawSchema.safeParse(body);
 
     if (!parseResult.success) {
       return NextResponse.json(
         {
           success: false,
-          errors: parseResult.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`),
+          errors: parseResult.error.errors.map(
+            (e) => `${e.path.join(".")}: ${e.message}`
+          ),
         },
         { status: 422 }
       );
     }
 
-    const { amountMinor, idempotencyKey } = parseResult.data;
+    const { amountMinor, momoPhone, momoProvider, idempotencyKey } =
+      parseResult.data;
+
+    let normalizedPhone: string | null = null;
+    if (momoPhone) {
+      try {
+        normalizedPhone = normalizeGhanaMomoPhone(momoPhone);
+      } catch (err) {
+        return NextResponse.json(
+          {
+            success: false,
+            errors: [
+              err instanceof Error
+                ? err.message
+                : "Enter a valid 10-digit Ghana Mobile Money number.",
+            ],
+          },
+          { status: 422 }
+        );
+      }
+    }
+
+    const providerLabel = (momoProvider || "MTN").trim();
     const amountBigInt = BigInt(amountMinor);
 
     const existingTx = await prisma.financialTransaction.findFirst({
@@ -73,7 +107,9 @@ export async function POST(request: Request) {
             type: existingTx.type,
           },
           wallet: {
-            availableBalanceMinor: wallet ? Number(wallet.availableBalanceMinor) : 0,
+            availableBalanceMinor: wallet
+              ? Number(wallet.availableBalanceMinor)
+              : 0,
           },
         },
         { status: 200 }
@@ -97,7 +133,10 @@ export async function POST(request: Request) {
         throw new Error("INSUFFICIENT_FUNDS");
       }
 
-      const withdrawReference = `WITHDRAW-${crypto.randomBytes(8).toString("hex").toUpperCase()}`;
+      const withdrawReference = `WITHDRAW-${crypto
+        .randomBytes(8)
+        .toString("hex")
+        .toUpperCase()}`;
 
       const { updatedWallet, transaction } = await WalletService.debitWallet(
         userId,
@@ -108,15 +147,31 @@ export async function POST(request: Request) {
         idempotencyKey
       );
 
+      if (transaction?.id) {
+        await tx.financialTransaction.update({
+          where: { id: transaction.id },
+          data: {
+            paymentProvider: normalizedPhone ? "MOMO_WITHDRAWAL" : "WALLET",
+            metadata: {
+              momoPhone: normalizedPhone,
+              momoProvider: providerLabel,
+              requestedAt: new Date().toISOString(),
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
-          action: "WITHDRAWAL_SUCCESS",
+          action: "WITHDRAWAL_REQUESTED",
           entity: "Wallet",
           entityId: updatedWallet.id,
           payload: JSON.stringify({
             amountMinor,
             currency: "GHS",
             reference: withdrawReference,
+            momoPhone: normalizedPhone,
+            momoProvider: providerLabel,
             idempotencyKey,
             transactionId: transaction?.id ?? null,
           }),
@@ -130,20 +185,89 @@ export async function POST(request: Request) {
       };
     });
 
+    let finalStatus: FinancialTransactionStatus =
+      FinancialTransactionStatus.COMPLETED;
+    let statusMessage = "Withdrawal processed successfully.";
+
+    // Attempt live Paystack MoMo transfer when a MoMo number and secret key exist
+    if (
+      normalizedPhone &&
+      process.env.PAYSTACK_SECRET_KEY &&
+      result.transactionId !== "N/A"
+    ) {
+      try {
+        const transferRes = await transferPaystackMobileMoney({
+          name: normalizedPhone,
+          phone: normalizedPhone,
+          provider: providerLabel,
+          amountMinor,
+          reference: result.reference,
+          reason: `Gen Z Lotto Wallet Withdrawal (${result.reference})`,
+        });
+
+        await prisma.financialTransaction.update({
+          where: { id: result.transactionId },
+          data: {
+            status: FinancialTransactionStatus.COMPLETED,
+            paymentProvider: "PAYSTACK_TRANSFER_MOMO",
+            providerRef: transferRes.transferCode || result.reference,
+            metadata: {
+              momoPhone: normalizedPhone,
+              momoProvider: providerLabel,
+              transferCode: transferRes.transferCode,
+              transferStatus: transferRes.status,
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        statusMessage = `GH₵ ${(amountMinor / 100).toFixed(
+          2
+        )} sent to ${normalizedPhone} (${providerLabel.toUpperCase()}) via Paystack MoMo!`;
+      } catch (transferErr) {
+        finalStatus = FinancialTransactionStatus.PENDING;
+        const reason =
+          transferErr instanceof Error
+            ? transferErr.message
+            : "Instant Paystack transfer unavailable";
+
+        await prisma.financialTransaction.update({
+          where: { id: result.transactionId },
+          data: {
+            status: FinancialTransactionStatus.PENDING,
+            paymentProvider: "MANUAL_MOMO",
+            metadata: {
+              momoPhone: normalizedPhone,
+              momoProvider: providerLabel,
+              transferNote: reason,
+              awaitingAdminPayout: true,
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        statusMessage = `Withdrawal of GH₵ ${(amountMinor / 100).toFixed(
+          2
+        )} to ${normalizedPhone} (${providerLabel.toUpperCase()}) is queued for admin MoMo payout (${result.reference}).`;
+      }
+    }
+
     return NextResponse.json(
       {
         success: true,
-        message: "Withdrawal request processed successfully.",
+        message: statusMessage,
         transaction: {
           id: result.transactionId,
           reference: result.reference,
           amountMinor,
           currency: "GHS",
-          status: "COMPLETED",
+          status: finalStatus,
           type: "WITHDRAWAL",
+          momoPhone: normalizedPhone,
+          momoProvider: providerLabel,
         },
         wallet: {
-          availableBalanceMinor: Number(result.updatedWallet.availableBalanceMinor),
+          availableBalanceMinor: Number(
+            result.updatedWallet.availableBalanceMinor
+          ),
         },
       },
       { status: 201 }
@@ -158,21 +282,34 @@ export async function POST(request: Request) {
 
     if (error.message === "WALLET_SUSPENDED") {
       return NextResponse.json(
-        { success: false, errors: ["Wallet is suspended or frozen. Withdrawals are restricted."] },
+        {
+          success: false,
+          errors: [
+            "Wallet is suspended or frozen. Withdrawals are restricted.",
+          ],
+        },
         { status: 403 }
       );
     }
 
     if (error.message === "INSUFFICIENT_FUNDS") {
       return NextResponse.json(
-        { success: false, errors: ["Insufficient funds to complete this withdrawal."] },
+        {
+          success: false,
+          errors: ["Insufficient wallet balance to complete this withdrawal."],
+        },
         { status: 400 }
       );
     }
 
     console.error("Withdrawal Error:", error);
     return NextResponse.json(
-      { success: false, errors: ["An unexpected error occurred during withdrawal processing."] },
+      {
+        success: false,
+        errors: [
+          "An unexpected error occurred during withdrawal processing.",
+        ],
+      },
       { status: 500 }
     );
   }

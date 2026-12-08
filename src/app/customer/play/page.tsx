@@ -41,6 +41,8 @@ export default function PlayArenaPage() {
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
 
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [checkoutMethod, setCheckoutMethod] = useState<'wallet' | 'momo'>('wallet');
+  const [walletBalanceMinor, setWalletBalanceMinor] = useState<number | null>(null);
   const [momoNumber, setMomoNumber] = useState('');
   const [momoProvider, setMomoProvider] = useState('MTN');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -50,6 +52,22 @@ export default function PlayArenaPage() {
   const [momoPromptText, setMomoPromptText] = useState('');
   const [momoError, setMomoError] = useState('');
   const [needsAuth, setNeedsAuth] = useState(false);
+
+  const loadWalletBalance = async () => {
+    try {
+      const res = await fetch('/api/wallet', { cache: 'no-store' });
+      if (!res.ok) {
+        setWalletBalanceMinor(null);
+        return;
+      }
+      const data = await res.json();
+      if (data?.success && typeof data.wallet?.availableBalanceMinor === 'number') {
+        setWalletBalanceMinor(data.wallet.availableBalanceMinor);
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     setIsMounted(true);
@@ -78,6 +96,8 @@ export default function PlayArenaPage() {
       setSelectedDraw(nextDraw.name);
       setClosingTime(`${nextDraw.day}, ${nextDraw.closingTime}`);
     }
+
+    loadWalletBalance();
   }, []);
 
   useEffect(() => {
@@ -284,10 +304,21 @@ export default function PlayArenaPage() {
     setMomoPromptText('');
     setMomoError('');
     setNeedsAuth(false);
+    const payableMinor = Math.round(finalPayable * 100);
+    setCheckoutMethod(
+      walletBalanceMinor !== null && walletBalanceMinor >= payableMinor
+        ? 'wallet'
+        : 'momo'
+    );
+    loadWalletBalance();
     setIsPaymentModalOpen(true);
   };
 
-  const finalizeTicketAfterPayment = (paymentRef: string, dbBookingCode?: string | null) => {
+  const finalizeTicketAfterPayment = (
+    paymentRef: string,
+    dbBookingCode?: string | null,
+    methodLabel?: string
+  ) => {
     const bookingCode = dbBookingCode || `BK-${Math.floor(100000 + Math.random() * 900000)}`;
     const currentUser = momoNumber ? `${momoProvider} (${momoNumber})` : 'Customer';
 
@@ -327,7 +358,7 @@ export default function PlayArenaPage() {
       createdAt: timestampString,
       closingTime: closingTime,
       status: 'Active',
-      paymentMethod: `${momoProvider} MoMo (${momoNumber}) via Paystack`
+      paymentMethod: methodLabel || `${momoProvider} MoMo (${momoNumber}) via Paystack`
     };
 
     const currentUserKey = localStorage.getItem('active_username') || 'customer_user';
@@ -347,8 +378,73 @@ export default function PlayArenaPage() {
     setSelectedNumbers([]);
     setBankerNumber(null);
 
-    alert(`Paystack MoMo payment confirmed! Booking Code: ${bookingCode}`);
+    alert(
+      methodLabel
+        ? `${methodLabel} stake confirmed! Booking Code: ${bookingCode}`
+        : `Paystack MoMo payment confirmed! Booking Code: ${bookingCode}`
+    );
     window.location.href = '/customer/tickets';
+  };
+
+  const handleWalletStakePayment = async () => {
+    setMomoError('');
+    setNeedsAuth(false);
+
+    if (finalPayable < 0.5) {
+      setMomoError('Minimum wallet stake is GH₵ 0.50.');
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `WS-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+      const ticketNumbers =
+        selectedGameType === 'Banker' ? [bankerNumber] : selectedNumbers;
+
+      const res = await fetch('/api/tickets/wallet-stake', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          drawName: selectedDraw,
+          gameType: selectedGameType,
+          numbers: ticketNumbers,
+          bankerNumber: selectedGameType === 'Banker' ? bankerNumber : null,
+          lines: totalLines,
+          stakePerLine,
+          finalPayableGhs: finalPayable,
+          minWin,
+          maxWin,
+          closingTime,
+          idempotencyKey,
+        }),
+      });
+
+      if (res.status === 401) {
+        setNeedsAuth(true);
+        setMomoError('Please sign in first to stake using your wallet.');
+        return;
+      }
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setMomoError(data?.errors?.[0] || 'Unable to place bet from wallet.');
+        return;
+      }
+
+      if (typeof data.availableBalanceMinor === 'number') {
+        setWalletBalanceMinor(data.availableBalanceMinor);
+      }
+
+      finalizeTicketAfterPayment(data.reference, data.bookingCode, 'Wallet');
+    } catch {
+      setMomoError('Network error while staking from wallet.');
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const checkMomoPaymentStatus = async (refToCheck: string) => {
@@ -742,11 +838,21 @@ export default function PlayArenaPage() {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-zinc-900 flex items-center justify-between">
-              <span className="text-xs uppercase font-bold text-zinc-400">Final Payable:</span>
-              <span className="text-xl font-black text-amber-400">
-                GH¢ {finalPayable.toFixed(2)}
-              </span>
+            <div className="pt-3 border-t border-zinc-900 space-y-2">
+              {walletBalanceMinor !== null && (
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-zinc-400 font-semibold">Wallet Balance:</span>
+                  <span className="font-black text-emerald-400">
+                    GH¢ {(walletBalanceMinor / 100).toFixed(2)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-xs uppercase font-bold text-zinc-400">Final Payable:</span>
+                <span className="text-xl font-black text-amber-400">
+                  GH¢ {finalPayable.toFixed(2)}
+                </span>
+              </div>
             </div>
 
             <button
@@ -768,7 +874,9 @@ export default function PlayArenaPage() {
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-zinc-950 border border-amber-500/30 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-5">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-black text-white uppercase tracking-wider">Mobile Money Checkout</h3>
+              <h3 className="text-lg font-black text-white uppercase tracking-wider">
+                {checkoutMethod === 'wallet' ? 'Wallet Stake Checkout' : 'Mobile Money Checkout'}
+              </h3>
               <button
                 onClick={() => {
                   setIsPaymentModalOpen(false);
@@ -781,12 +889,55 @@ export default function PlayArenaPage() {
               </button>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCheckoutMethod('wallet');
+                  setMomoError('');
+                }}
+                className={`py-2.5 px-3 rounded-xl text-xs font-black border transition cursor-pointer ${
+                  checkoutMethod === 'wallet'
+                    ? 'bg-emerald-400 text-black border-emerald-400'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-emerald-500/40'
+                }`}
+              >
+                💰 Wallet Balance
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCheckoutMethod('momo');
+                  setMomoError('');
+                }}
+                className={`py-2.5 px-3 rounded-xl text-xs font-black border transition cursor-pointer ${
+                  checkoutMethod === 'momo'
+                    ? 'bg-amber-400 text-black border-amber-400'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-amber-500/40'
+                }`}
+              >
+                📱 Mobile Money
+              </button>
+            </div>
+
             <div className="bg-zinc-900/80 p-4 rounded-2xl border border-zinc-800 space-y-2 text-xs">
               <div className="flex justify-between text-zinc-400"><span>Game Type:</span> <span className="text-white font-bold">{selectedGameType}</span></div>
               {selectedGameType === 'Banker' && (
                 <div className="flex justify-between text-zinc-400"><span>Banker Number:</span> <span className="text-amber-400 font-bold">{bankerNumber}</span></div>
               )}
               <div className="flex justify-between text-zinc-400"><span>Final Payable:</span> <span className="text-amber-400 font-black text-sm">GH¢ {finalPayable.toFixed(2)}</span></div>
+              {checkoutMethod === 'wallet' && walletBalanceMinor !== null && (
+                <div className="flex justify-between text-zinc-400 pt-1 border-t border-zinc-800">
+                  <span>Wallet Balance:</span>
+                  <span
+                    className={`font-black ${
+                      walletBalanceMinor / 100 >= finalPayable ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    GH¢ {(walletBalanceMinor / 100).toFixed(2)}
+                  </span>
+                </div>
+              )}
             </div>
 
             {momoError && (
@@ -803,7 +954,65 @@ export default function PlayArenaPage() {
               </div>
             )}
 
-            {momoStep === 'form' && (
+            {checkoutMethod === 'wallet' && (
+              <div className="space-y-3">
+                {walletBalanceMinor === null ? (
+                  <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 text-center space-y-3">
+                    <p className="text-xs text-zinc-300">
+                      Sign in to stake directly using your Gen Z Lotto wallet balance.
+                    </p>
+                    <a
+                      href="/auth/login?from=/customer/play"
+                      className="inline-block px-5 py-2.5 rounded-xl bg-amber-400 text-black font-black text-xs uppercase"
+                    >
+                      Sign In →
+                    </a>
+                  </div>
+                ) : walletBalanceMinor / 100 < finalPayable ? (
+                  <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-center space-y-3">
+                    <p className="text-xs text-red-200 font-semibold">
+                      Your wallet balance (GH₵ {(walletBalanceMinor / 100).toFixed(2)}) is lower than GH₵ {finalPayable.toFixed(2)}.
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2 justify-center">
+                      <a
+                        href="/customer/wallet"
+                        className="px-4 py-2.5 rounded-xl bg-amber-400 text-black font-black text-xs uppercase"
+                      >
+                        Upload / Top Up Wallet →
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setCheckoutMethod('momo')}
+                        className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold text-xs cursor-pointer"
+                      >
+                        Pay via MoMo Instead
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex justify-between">
+                      <span>Remaining After Stake:</span>
+                      <strong className="text-emerald-300">
+                        GH₵ {(walletBalanceMinor / 100 - finalPayable).toFixed(2)}
+                      </strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleWalletStakePayment}
+                      disabled={isProcessing}
+                      className="w-full py-4 bg-emerald-400 hover:bg-emerald-300 text-black font-black text-xs uppercase tracking-wider rounded-2xl transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {isProcessing
+                        ? 'Placing Bet from Wallet...'
+                        : `Stake GH¢ ${finalPayable.toFixed(2)} from Wallet`}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {checkoutMethod === 'momo' && momoStep === 'form' && (
               <>
                 <div className="space-y-3">
                   <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">Select Mobile Network</label>
@@ -850,7 +1059,7 @@ export default function PlayArenaPage() {
               </>
             )}
 
-            {momoStep === 'otp' && (
+            {checkoutMethod === 'momo' && momoStep === 'otp' && (
               <div className="space-y-4">
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
                   {momoPromptText}
@@ -875,7 +1084,7 @@ export default function PlayArenaPage() {
               </div>
             )}
 
-            {momoStep === 'awaiting_pin' && (
+            {checkoutMethod === 'momo' && momoStep === 'awaiting_pin' && (
               <div className="space-y-4 text-center">
                 <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
                   <div className="text-sm font-black text-amber-400 uppercase">Check Your Phone</div>
