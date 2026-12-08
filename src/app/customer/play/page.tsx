@@ -1,6 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import {
+  DEFAULT_WEEKLY_DRAWS,
+  ScheduledDrawItem,
+  findNextActiveDraw,
+  isDrawOpenToday,
+  normalizeScheduledDraws,
+  sortDrawsByUpcoming,
+} from '@/lib/lottery/draw-schedule';
 
 function calculateCombinations(n: number, r: number): number {
   if (n < r) return 0;
@@ -13,78 +21,10 @@ function calculateCombinations(n: number, r: number): number {
   return numerator / denominator;
 }
 
-const defaultDrawsList = [
-  { name: 'NLA VAG Monday', closingTime: '9:30 AM', timeString: '09:30', day: 'Monday' },
-  { name: 'Moon Rush Monday', closingTime: '1:00 PM', timeString: '13:00', day: 'Monday' },
-  { name: 'Monday Special', closingTime: '7:30 PM', timeString: '19:30', day: 'Monday' },
-  { name: 'NLA VAG Tuesday', closingTime: '9:30 AM', timeString: '09:30', day: 'Tuesday' },
-  { name: 'Moon Rush Tuesday', closingTime: '1:00 PM', timeString: '13:00', day: 'Tuesday' },
-  { name: 'Lucky Tuesday', closingTime: '7:30 PM', timeString: '19:30', day: 'Tuesday' },
-  { name: 'NLA VAG Wednesday', closingTime: '9:30 AM', timeString: '09:30', day: 'Wednesday' },
-  { name: 'Moon Rush Wednesday', closingTime: '1:00 PM', timeString: '13:00', day: 'Wednesday' },
-  { name: 'Midweek', closingTime: '7:30 PM', timeString: '19:30', day: 'Wednesday' },
-  { name: 'NLA VAG Thursday', closingTime: '9:30 AM', timeString: '09:30', day: 'Thursday' },
-  { name: 'Moon Rush Thursday', closingTime: '1:00 PM', timeString: '13:00', day: 'Thursday' },
-  { name: 'Fortune Thursday', closingTime: '7:30 PM', timeString: '19:30', day: 'Thursday' },
-  { name: 'NLA VAG Friday', closingTime: '9:30 AM', timeString: '09:30', day: 'Friday' },
-  { name: 'Moon Rush Friday', closingTime: '1:00 PM', timeString: '13:00', day: 'Friday' },
-  { name: 'Friday Bonanza', closingTime: '7:30 PM', timeString: '19:30', day: 'Friday' },
-  { name: 'NLA VAG Saturday', closingTime: '9:30 AM', timeString: '09:30', day: 'Saturday' },
-  { name: 'Moon Rush Saturday', closingTime: '1:00 PM', timeString: '13:00', day: 'Saturday' },
-  { name: 'National', closingTime: '7:30 PM', timeString: '19:30', day: 'Saturday' },
-  { name: 'Aseda Sunday', closingTime: '5:30 PM', timeString: '17:30', day: 'Sunday' }
-];
-
-// Helper to find the next upcoming or active draw based on current time
-function findNextActiveDraw(draws: any[]) {
-  const now = new Date();
-  const currentDayIndex = now.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-
-  const dayMap: { [key: string]: number } = {
-    'Sunday': 0,
-    'Monday': 1,
-    'Tuesday': 2,
-    'Wednesday': 3,
-    'Thursday': 4,
-    'Friday': 5,
-    'Saturday': 6
-  };
-
-  // Score each draw by distance in minutes from "now"
-  let bestDraw = draws[0];
-  let minScore = Infinity;
-
-  for (const draw of draws) {
-    const drawDayIndex = dayMap[draw.day] ?? 0;
-    const [hours, minutes] = draw.timeString.split(':').map(Number);
-    const drawMinutes = hours * 60 + minutes;
-
-    // Calculate day difference (0 to 6)
-    let dayDiff = drawDayIndex - currentDayIndex;
-    if (dayDiff < 0) {
-      dayDiff += 7;
-    }
-
-    let score = dayDiff * 24 * 60 + (drawMinutes - currentMinutes);
-
-    // If the draw time has already passed today, push it to next week
-    if (dayDiff === 0 && drawMinutes <= currentMinutes) {
-      score += 7 * 24 * 60;
-    }
-
-    if (score < minScore) {
-      minScore = score;
-      bestDraw = draw;
-    }
-  }
-
-  return bestDraw;
-}
-
 export default function PlayArenaPage() {
   const [isMounted, setIsMounted] = useState(false);
-  const [drawsList, setDrawsList] = useState<any[]>(defaultDrawsList);
+  const [drawsList, setDrawsList] = useState<ScheduledDrawItem[]>(DEFAULT_WEEKLY_DRAWS);
+  const [hasManualDrawSelection, setHasManualDrawSelection] = useState(false);
 
   const [selectedGameType, setSelectedGameType] = useState('Banker');
   const [selectedNumbers, setSelectedNumbers] = useState<number[]>([]);
@@ -114,31 +54,48 @@ export default function PlayArenaPage() {
   useEffect(() => {
     setIsMounted(true);
     const savedAdminDraws = localStorage.getItem('gen_z_lotto_active_draws');
-    let loadedDraws = defaultDrawsList;
+    let rawDraws: any[] = DEFAULT_WEEKLY_DRAWS;
 
     if (savedAdminDraws) {
       try {
         const parsed = JSON.parse(savedAdminDraws);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          loadedDraws = parsed.map((d: any) => ({
-            name: d.gameType || d.name,
-            closingTime: d.closingTime || '7:30 PM',
-            timeString: '19:30',
-            day: d.day || 'Today'
-          }));
+          rawDraws = parsed;
         }
       } catch (e) {
         console.error(e);
       }
     }
 
-    setDrawsList(loadedDraws);
+    const now = new Date();
+    const normalized = normalizeScheduledDraws(rawDraws, now);
+    const sorted = sortDrawsByUpcoming(normalized, now);
+    setDrawsList(sorted);
 
-    // Automatically select the next upcoming/active draw
-    const nextDraw = findNextActiveDraw(loadedDraws);
-    setSelectedDraw(nextDraw.name);
-    setClosingTime(nextDraw.closingTime);
+    // Automatically select the currently due/upcoming active draw as the default
+    const nextDraw = findNextActiveDraw(sorted, now);
+    if (nextDraw) {
+      setSelectedDraw(nextDraw.name);
+      setClosingTime(`${nextDraw.day}, ${nextDraw.closingTime}`);
+    }
   }, []);
+
+  useEffect(() => {
+    if (hasManualDrawSelection || drawsList.length === 0) return;
+
+    const timer = setInterval(() => {
+      const now = new Date();
+      const sorted = sortDrawsByUpcoming(drawsList, now);
+      const nextDraw = findNextActiveDraw(sorted, now);
+      setDrawsList(sorted);
+      if (nextDraw) {
+        setSelectedDraw(nextDraw.name);
+        setClosingTime(`${nextDraw.day}, ${nextDraw.closingTime}`);
+      }
+    }, 30000);
+
+    return () => clearInterval(timer);
+  }, [hasManualDrawSelection, drawsList]);
 
   const gameTypes = [
     'Direct 1', 'Direct 2', 'Direct 3', 'Direct 4',
@@ -149,10 +106,11 @@ export default function PlayArenaPage() {
 
   const handleDrawChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const drawName = e.target.value;
+    setHasManualDrawSelection(true);
     setSelectedDraw(drawName);
-    const found = drawsList.find(d => d.name === drawName);
+    const found = drawsList.find((d) => d.name === drawName);
     if (found) {
-      setClosingTime(found.closingTime);
+      setClosingTime(`${found.day}, ${found.closingTime}`);
     }
   };
 
@@ -598,19 +556,33 @@ export default function PlayArenaPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-zinc-950/60 backdrop-blur-xl border border-zinc-800/80 rounded-3xl p-6 shadow-xl space-y-3">
-            <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest">
-              1. Select Active Draw
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest">
+                1. Select Active Draw
+              </h3>
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold">
+                Auto-selected for due schedule
+              </span>
+            </div>
             <select 
               value={selectedDraw} 
               onChange={handleDrawChange}
               className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 p-4 text-white text-sm font-semibold focus:outline-none focus:border-amber-400 transition-all cursor-pointer"
             >
-              {drawsList.map((draw) => (
-                <option key={draw.name} value={draw.name}>
-                  {draw.name} — Closes at {draw.closingTime} ({draw.day})
-                </option>
-              ))}
+              {drawsList.map((draw, index) => {
+                const openToday = isDrawOpenToday(draw);
+                const label =
+                  index === 0
+                    ? `★ ${draw.name} — Active Now (Closes ${draw.closingTime}, ${draw.day})`
+                    : openToday
+                    ? `${draw.name} — Open Today (Closes ${draw.closingTime})`
+                    : `${draw.name} — Closes at ${draw.closingTime} (${draw.day})`;
+                return (
+                  <option key={draw.name} value={draw.name}>
+                    {label}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
