@@ -39,7 +39,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   ];
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col relative overflow-x-hidden">
+    <div className="min-h-screen bg-black text-white flex flex-col relative overflow-x-clip">
       <header className="sticky top-0 z-50 border-b border-amber-500/20 bg-zinc-950/95 backdrop-blur-xl px-4 py-2.5 shadow-xl">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2">

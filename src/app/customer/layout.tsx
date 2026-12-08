@@ -32,12 +32,13 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
   ];
 
   return (
-    <div className="min-h-screen bg-[#0b0b0c] text-zinc-100 flex flex-col relative overflow-hidden pb-20 md:pb-0 selection:bg-yellow-500 selection:text-black">
-      <div className="absolute inset-0 pointer-events-none z-0">
+    <div className="min-h-screen bg-[#0b0b0c] text-zinc-100 flex flex-col relative overflow-x-clip pb-20 md:pb-0 selection:bg-yellow-500 selection:text-black">
+      <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
         <FloatingBubbles />
       </div>
 
-      <header className="relative z-20 hidden md:flex items-center justify-between px-8 py-4 border-b border-yellow-500/15 bg-[#0b0b0c]/90 backdrop-blur-md sticky top-0 z-50 max-w-7xl mx-auto w-full">
+      <header className="sticky top-0 z-50 hidden md:block border-b border-yellow-500/15 bg-[#0b0b0c]/95 backdrop-blur-md w-full">
+        <div className="max-w-7xl mx-auto w-full px-8 py-4 flex items-center justify-between">
         <Link href="/customer/dashboard" className="flex items-center gap-3 group">
           <Image
             src="/logo.png"
@@ -76,6 +77,7 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
           <Link href="/customer/account" className="w-9 h-9 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 flex items-center justify-center text-black font-extrabold text-sm shadow-md">
             U
           </Link>
+        </div>
         </div>
       </header>
 

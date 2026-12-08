@@ -387,7 +387,7 @@ export default function CustomerWalletPage() {
                       : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-amber-500/40'
                   }`}
                 >
-                  ⬆️ Upload Money
+                  Upload Money
                 </button>
                 <button
                   type="button"
@@ -398,7 +398,7 @@ export default function CustomerWalletPage() {
                       : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-emerald-500/40'
                   }`}
                 >
-                  ⬇️ Withdraw
+                  Withdraw
                 </button>
               </div>
             </div>
