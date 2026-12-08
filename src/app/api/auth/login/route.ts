@@ -32,12 +32,10 @@ export async function POST(req: Request) {
       where: { phoneNumber: normalizedPhone },
     });
 
-    // Generic response against account enumeration
     if (!user) {
       return NextResponse.json({ error: 'Invalid phone number or password.' }, { status: 401 });
     }
 
-    // Check temporary account lockout
     if (user.lockedUntil && new Date() < user.lockedUntil) {
       const minutesRemaining = Math.ceil((user.lockedUntil.getTime() - Date.now()) / (60 * 1000));
       return NextResponse.json({
@@ -45,7 +43,6 @@ export async function POST(req: Request) {
       }, { status: 423 });
     }
 
-    // Fixed parameter order: verifyPassword(plainPassword, hash)
     const isPasswordValid = await verifyPassword(result.data.password, user.passwordHash);
 
     if (!isPasswordValid) {
@@ -72,41 +69,46 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Account access restricted (${user.status}). Contact support.` }, { status: 403 });
     }
 
-    // Reset failed attempts, clear locks, and auto-verify phone on successful login
+    const nextStatus =
+      user.status === 'LOCKED' || user.status === 'PENDING_VERIFICATION'
+        ? 'ACTIVE'
+        : user.status;
+
+    // Reset failed attempts, clear expired lock status, and verify phone on successful login
     await prisma.user.update({
       where: { id: user.id },
       data: {
         failedLoginAttempts: 0,
         lockedUntil: null,
         isPhoneVerified: true,
+        status: nextStatus,
       },
     });
 
-    // ==========================================
-    // CHECK IF USER IS AN ADMIN
-    // ==========================================
     const adminUser = await prisma.adminUser.findFirst({
       where: {
-        phoneNumber: user.phoneNumber, // or phone_number depending on your schema field definition
+        OR: [
+          { phoneNumber: user.phoneNumber },
+          { phoneNumber: normalizedPhone },
+        ],
         isActive: true,
       },
     });
-    
+
     const isAdmin = !!adminUser;
 
     await createSessionCookie({
       userId: user.id,
       phoneNumber: user.phoneNumber,
       role: isAdmin ? 'ADMIN' : 'USER',
-      status: user.status,
+      status: nextStatus,
     });
 
     return NextResponse.json({
       success: true,
-      isAdmin: isAdmin, // Sends flag to the frontend login page
+      isAdmin,
       message: 'Login successful.',
     });
-
   } catch (error: any) {
     console.error('Login Error:', error);
     return NextResponse.json({ error: error.message || 'Login failed.' }, { status: 500 });
