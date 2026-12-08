@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import FloatingBubbles from '@/components/FloatingBubbles';
+import CustomerLiveChat from '@/components/CustomerLiveChat';
 
 export default function CustomerLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -105,6 +106,8 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
           );
         })}
       </nav>
+
+      <CustomerLiveChat />
     </div>
   );
 }

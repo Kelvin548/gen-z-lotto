@@ -476,3 +476,21 @@ model SystemSetting {
 
   @@map("system_settings")
 }
+
+
+// ==========================================
+// LIVE SUPPORT CHAT
+// ==========================================
+
+model ChatMessage {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  senderRole  String   @map("sender_role") // CUSTOMER | ADMIN
+  senderLabel String?  @map("sender_label")
+  message     String   @db.Text
+  isRead      Boolean  @default(false) @map("is_read")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("chat_messages")
+}

@@ -1,13 +1,32 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadChats, setUnreadChats] = useState(0);
   const pathname = usePathname();
+
+  useEffect(() => {
+    const fetchUnread = async () => {
+      try {
+        const res = await fetch('/api/admin/chat', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.success && typeof data.totalUnread === 'number') {
+          setUnreadChats(data.totalUnread);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    fetchUnread();
+    const interval = setInterval(fetchUnread, 15000);
+    return () => clearInterval(interval);
+  }, [pathname]);
 
   const adminNavLinks = [
     { href: '/admin/dashboard', label: 'Admin Dashboard' },
@@ -16,6 +35,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: '/admin/wallet', label: 'Wallet Ledger' },
     { href: '/admin/results', label: 'Results' },
     { href: '/admin/tickets', label: 'All Tickets' },
+    { href: '/admin/chat', label: 'Live Chat', badge: unreadChats },
   ];
 
   return (
@@ -49,7 +69,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     isActive ? 'text-amber-400 underline decoration-2 underline-offset-6' : 'text-zinc-400'
                   }`}
                 >
-                  {link.label}
+                  <span className="inline-flex items-center gap-1.5">
+                    {link.label}
+                    {typeof link.badge === 'number' && link.badge > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-emerald-400 text-black text-[10px] font-black leading-none">
+                        {link.badge}
+                      </span>
+                    )}
+                  </span>
                 </Link>
               );
             })}
@@ -108,7 +135,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         : 'bg-zinc-900/60 text-zinc-300 hover:bg-zinc-900 hover:text-white'
                     }`}
                   >
+                    <span className="inline-flex items-center gap-1.5">
                     {link.label}
+                    {typeof link.badge === 'number' && link.badge > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-emerald-400 text-black text-[10px] font-black leading-none">
+                        {link.badge}
+                      </span>
+                    )}
+                  </span>
                   </Link>
                 );
               })}
