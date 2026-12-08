@@ -23,7 +23,7 @@ export async function GET() {
         wallet: { select: { availableBalanceMinor: true } },
         _count: { select: { tickets: true } },
       },
-      take: 250,
+      take: 1000,
     });
 
     return NextResponse.json({

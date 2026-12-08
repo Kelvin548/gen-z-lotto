@@ -124,8 +124,14 @@ export default function AdminUsersPage() {
       </div>
 
       {errorMsg && (
-        <div className="rounded-2xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-300 font-bold">
-          {errorMsg}
+        <div className="rounded-2xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-300 font-bold flex items-center justify-between gap-3">
+          <span>{errorMsg}</span>
+          <a
+            href="/auth/login?from=/admin/users"
+            className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-black uppercase text-[11px]"
+          >
+            Sign In as Admin
+          </a>
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import { getSession, SessionPayload } from "./session";
 import { prisma } from "@/lib/db/prisma";
+import { normalizePhoneNumber } from "@/lib/auth/phone";
 import { NextResponse } from "next/server";
 
 export interface AuthSuccess {
@@ -71,9 +72,13 @@ export async function requireRole(allowedRoles: string[]): Promise<AuthResult> {
   let userRoles = [auth.session.role || "USER"];
 
   if (allowedRoles.includes("ADMIN")) {
+    const normalizedPhone = normalizePhoneNumber(auth.user.phoneNumber);
     const adminUser = await prisma.adminUser.findFirst({
       where: {
-        phoneNumber: auth.user.phoneNumber,
+        OR: [
+          { phoneNumber: auth.user.phoneNumber },
+          { phoneNumber: normalizedPhone },
+        ],
         isActive: true,
       },
     });
