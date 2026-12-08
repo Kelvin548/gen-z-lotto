@@ -9,17 +9,25 @@ import {
   WalletStatus,
 } from "@prisma/client";
 import { getSession } from "@/lib/auth";
+import { verifyPassword } from "@/lib/auth/password";
 import { prisma } from "@/lib/db/prisma";
 import {
   normalizeGhanaMomoPhone,
   transferPaystackMobileMoney,
 } from "@/lib/payments/paystack";
 
+const MAX_PIN_ATTEMPTS = 5;
+const PIN_LOCK_MINUTES = 15;
+
 const WithdrawSchema = z.object({
   amountMinor: z
     .number()
     .int({ message: "amountMinor must be an integer." })
     .min(100, { message: "Minimum withdrawal is GH₵ 1.00 (100 pesewas)." }),
+  pin: z
+    .string()
+    .trim()
+    .regex(/^\d{4,6}$/, "Enter your 4 to 6 digit Wallet PIN."),
   momoPhone: z.string().trim().min(9).max(20).optional(),
   momoProvider: z.string().trim().min(2).max(20).optional(),
   idempotencyKey: z
@@ -48,15 +56,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          errors: parseResult.error.errors.map(
-            (e) => `${e.path.join(".")}: ${e.message}`
-          ),
+          errors: parseResult.error.errors.map((e) => e.message),
         },
         { status: 422 }
       );
     }
 
-    const { amountMinor, momoPhone, momoProvider, idempotencyKey } =
+    const { amountMinor, pin, momoPhone, momoProvider, idempotencyKey } =
       parseResult.data;
 
     let normalizedPhone: string | null = null;
@@ -80,6 +86,111 @@ export async function POST(request: Request) {
 
     const providerLabel = (momoProvider || "MTN").trim();
     const amountBigInt = BigInt(amountMinor);
+
+    // Verify Wallet PIN & lockout before processing any withdrawal
+    const walletSecurity = await prisma.wallet.findUnique({
+      where: { userId },
+      select: {
+        id: true,
+        status: true,
+        pinHash: true,
+        pinFailedAttempts: true,
+        pinLockedUntil: true,
+      },
+    });
+
+    if (!walletSecurity) {
+      return NextResponse.json(
+        { success: false, errors: ["Wallet record not found for user."] },
+        { status: 404 }
+      );
+    }
+
+    if (walletSecurity.status !== WalletStatus.ACTIVE) {
+      return NextResponse.json(
+        {
+          success: false,
+          errors: [
+            "Wallet is suspended or frozen. Withdrawals are restricted.",
+          ],
+        },
+        { status: 403 }
+      );
+    }
+
+    if (!walletSecurity.pinHash) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "PIN_NOT_SET",
+          errors: [
+            "Please create a Wallet PIN before withdrawing funds.",
+          ],
+        },
+        { status: 403 }
+      );
+    }
+
+    if (
+      walletSecurity.pinLockedUntil &&
+      new Date() < walletSecurity.pinLockedUntil
+    ) {
+      const minsLeft = Math.ceil(
+        (walletSecurity.pinLockedUntil.getTime() - Date.now()) / 60000
+      );
+      return NextResponse.json(
+        {
+          success: false,
+          errors: [
+            `Withdrawals locked due to too many wrong PIN attempts. Try again in ${minsLeft} minute(s).`,
+          ],
+        },
+        { status: 423 }
+      );
+    }
+
+    const isPinValid = await verifyPassword(pin, walletSecurity.pinHash);
+    if (!isPinValid) {
+      const nextAttempts = (walletSecurity.pinFailedAttempts || 0) + 1;
+      const shouldLock = nextAttempts >= MAX_PIN_ATTEMPTS;
+      const lockUntil = shouldLock
+        ? new Date(Date.now() + PIN_LOCK_MINUTES * 60 * 1000)
+        : null;
+
+      await prisma.wallet.update({
+        where: { id: walletSecurity.id },
+        data: {
+          pinFailedAttempts: nextAttempts,
+          pinLockedUntil: lockUntil,
+        },
+      });
+
+      await prisma.auditLog.create({
+        data: {
+          action: shouldLock ? "WALLET_PIN_LOCKED" : "WALLET_PIN_FAILED",
+          entity: "Wallet",
+          entityId: walletSecurity.id,
+          payload: {
+            userId,
+            attempts: nextAttempts,
+            lockedUntil: lockUntil?.toISOString() || null,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      const remaining = Math.max(0, MAX_PIN_ATTEMPTS - nextAttempts);
+      return NextResponse.json(
+        {
+          success: false,
+          errors: [
+            shouldLock
+              ? `Too many incorrect Wallet PIN attempts. Withdrawals locked for ${PIN_LOCK_MINUTES} minutes.`
+              : `Incorrect Wallet PIN. ${remaining} attempt(s) remaining.`,
+          ],
+        },
+        { status: shouldLock ? 423 : 403 }
+      );
+    }
 
     const existingTx = await prisma.financialTransaction.findFirst({
       where: {
@@ -148,6 +259,8 @@ export async function POST(request: Request) {
         where: { id: wallet.id },
         data: {
           availableBalanceMinor: { decrement: amountBigInt },
+          pinFailedAttempts: 0,
+          pinLockedUntil: null,
         },
         select: {
           id: true,

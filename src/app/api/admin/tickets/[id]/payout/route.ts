@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import {
   FinancialTransactionStatus,
   FinancialTransactionType,
+  LedgerEntryDirection,
   Prisma,
+  WalletStatus,
 } from "@prisma/client";
 import { requireRole } from "@/lib/auth/rbac";
 import { prisma } from "@/lib/db/prisma";
@@ -24,7 +26,12 @@ export async function POST(
 
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));
-    const mode = body?.mode === "manual" ? "manual" : "paystack";
+    const mode: "wallet" | "manual" | "paystack" =
+      body?.mode === "wallet"
+        ? "wallet"
+        : body?.mode === "manual"
+        ? "manual"
+        : "paystack";
     const requestedPhone =
       typeof body?.momoPhone === "string" ? body.momoPhone.trim() : "";
     const requestedProvider =
@@ -122,21 +129,23 @@ export async function POST(
       (typeof existingData.momoPhone === "string" && existingData.momoPhone) ||
       ticket.user.phoneNumber;
 
-    let normalizedPhone: string;
-    try {
-      normalizedPhone = normalizeGhanaMomoPhone(rawPhone);
-    } catch (err) {
-      return NextResponse.json(
-        {
-          success: false,
-          errors: [
-            err instanceof Error
-              ? err.message
-              : "Invalid Ghana Mobile Money phone number.",
-          ],
-        },
-        { status: 400 }
-      );
+    let normalizedPhone = rawPhone;
+    if (mode !== "wallet") {
+      try {
+        normalizedPhone = normalizeGhanaMomoPhone(rawPhone);
+      } catch (err) {
+        return NextResponse.json(
+          {
+            success: false,
+            errors: [
+              err instanceof Error
+                ? err.message
+                : "Invalid Ghana Mobile Money phone number.",
+            ],
+          },
+          { status: 400 }
+        );
+      }
     }
 
     const provider =
@@ -152,7 +161,7 @@ export async function POST(
         ? existingData.drawName
         : "National 5/90 Draw";
 
-    let transferStatus = "completed";
+    let transferStatus = mode === "wallet" ? "credited_to_wallet" : "completed";
     let paystackTransferCode = "";
 
     if (mode === "paystack") {
@@ -176,7 +185,7 @@ export async function POST(
           {
             success: false,
             errors: [
-              `Paystack MoMo transfer failed: ${msg}. You can top up your Paystack balance or use "Mark Paid (Manual MoMo)".`,
+              `Paystack MoMo transfer failed: ${msg}. You can top up your Paystack balance, pay directly to their Wallet, or use "Mark Paid (Manual MoMo)".`,
             ],
           },
           { status: 502 }
@@ -188,11 +197,45 @@ export async function POST(
     const winnerMessage =
       typeof existingData.winnerMessage === "string" && existingData.winnerMessage
         ? existingData.winnerMessage
+        : mode === "wallet"
+        ? `Congratulations! Your winning payout of GH₵ ${wonAmountGhs.toFixed(
+            2
+          )} for ticket ${ticket.bookingCode} has been credited directly to your Wallet balance. You can stake again or withdraw to Mobile Money!`
         : `Congratulations! Your winning payout of GH₵ ${wonAmountGhs.toFixed(
             2
           )} for ticket ${ticket.bookingCode} has been sent to MoMo ${normalizedPhone} (${provider}).`;
 
     await prisma.$transaction(async (tx) => {
+      let targetWalletId: string | null = null;
+
+      if (mode === "wallet") {
+        const userWallet = await tx.wallet.upsert({
+          where: { userId: ticket.user.id },
+          update: {},
+          create: {
+            userId: ticket.user.id,
+            availableBalanceMinor: 0n,
+            heldBalanceMinor: 0n,
+            currency: "GHS",
+            status: WalletStatus.ACTIVE,
+          },
+          select: { id: true, status: true },
+        });
+
+        if (userWallet.status !== WalletStatus.ACTIVE) {
+          throw new Error("WALLET_SUSPENDED");
+        }
+
+        await tx.wallet.update({
+          where: { id: userWallet.id },
+          data: {
+            availableBalanceMinor: { increment: amountMinor },
+          },
+        });
+
+        targetWalletId = userWallet.id;
+      }
+
       await tx.ticketLine.update({
         where: { id: line.id },
         data: {
@@ -202,8 +245,8 @@ export async function POST(
             payoutReference,
             payoutMode: mode,
             payoutStatus: transferStatus,
-            payoutPhone: normalizedPhone,
-            payoutProvider: provider,
+            payoutPhone: mode === "wallet" ? null : normalizedPhone,
+            payoutProvider: mode === "wallet" ? "WALLET" : provider,
             payoutAt: paidAt,
             payoutBy: auth.user.phoneNumber,
             paystackTransferCode: paystackTransferCode || null,
@@ -214,7 +257,7 @@ export async function POST(
         },
       });
 
-      await tx.financialTransaction.create({
+      const creditTx = await tx.financialTransaction.create({
         data: {
           reference: payoutReference,
           type: FinancialTransactionType.WINNING_CREDIT,
@@ -224,11 +267,15 @@ export async function POST(
           actorId: ticket.user.id,
           ticketId: ticket.id,
           paymentProvider:
-            mode === "paystack" ? "PAYSTACK_TRANSFER_MOMO" : "MANUAL_MOMO",
+            mode === "wallet"
+              ? "WALLET_WINNING_CREDIT"
+              : mode === "paystack"
+              ? "PAYSTACK_TRANSFER_MOMO"
+              : "MANUAL_MOMO",
           metadata: {
             bookingCode: ticket.bookingCode,
-            momoPhone: normalizedPhone,
-            momoProvider: provider,
+            momoPhone: mode === "wallet" ? null : normalizedPhone,
+            momoProvider: mode === "wallet" ? "WALLET" : provider,
             mode,
             transferStatus,
             paystackTransferCode: paystackTransferCode || null,
@@ -237,16 +284,32 @@ export async function POST(
         },
       });
 
+      if (targetWalletId) {
+        await tx.ledgerEntry.create({
+          data: {
+            transactionId: creditTx.id,
+            walletId: targetWalletId,
+            direction: LedgerEntryDirection.CREDIT,
+            amountMinor,
+            currency: "GHS",
+            description: `Winning payout credited (${ticket.bookingCode})`,
+          },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
-          action: "WINNER_PAYOUT_TRANSFERRED",
+          action:
+            mode === "wallet"
+              ? "WINNER_WALLET_CREDITED"
+              : "WINNER_PAYOUT_TRANSFERRED",
           entity: "Ticket",
           entityId: ticket.id,
           payload: {
             bookingCode: ticket.bookingCode,
             wonAmountGhs,
-            momoPhone: normalizedPhone,
-            momoProvider: provider,
+            momoPhone: mode === "wallet" ? null : normalizedPhone,
+            momoProvider: mode === "wallet" ? "WALLET" : provider,
             mode,
             payoutReference,
             paidBy: auth.user.phoneNumber,

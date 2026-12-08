@@ -77,7 +77,16 @@ export default function CustomerWalletPage() {
   const [withdrawAmount, setWithdrawAmount] = useState<string>('');
   const [withdrawPhone, setWithdrawPhone] = useState<string>('');
   const [withdrawProvider, setWithdrawProvider] = useState<string>('MTN');
+  const [withdrawPin, setWithdrawPin] = useState<string>('');
   const [isSubmittingWithdraw, setIsSubmittingWithdraw] = useState<boolean>(false);
+
+  // Wallet PIN security state
+  const [hasPin, setHasPin] = useState<boolean>(false);
+  const [showPinSetup, setShowPinSetup] = useState<boolean>(false);
+  const [newPin, setNewPin] = useState<string>('');
+  const [confirmPin, setConfirmPin] = useState<string>('');
+  const [accountPassword, setAccountPassword] = useState<string>('');
+  const [isSavingPin, setIsSavingPin] = useState<boolean>(false);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isUnauthorized, setIsUnauthorized] = useState<boolean>(false);
@@ -97,6 +106,7 @@ export default function CustomerWalletPage() {
       if (res.ok && data.success) {
         setIsUnauthorized(false);
         setBalanceMinor(Number(data.wallet?.availableBalanceMinor ?? 0));
+        setHasPin(Boolean(data.wallet?.hasPin));
         setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
       }
     } catch (err) {
@@ -249,6 +259,23 @@ export default function CustomerWalletPage() {
       return;
     }
 
+    if (!hasPin) {
+      setShowPinSetup(true);
+      setStatusMessage({
+        type: 'error',
+        text: 'Please create a 4 to 6 digit Wallet PIN first before withdrawing.',
+      });
+      return;
+    }
+
+    if (!/^\d{4,6}$/.test(withdrawPin.trim())) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Enter your 4 to 6 digit Wallet PIN to authorize this withdrawal.',
+      });
+      return;
+    }
+
     setIsSubmittingWithdraw(true);
 
     try {
@@ -262,6 +289,7 @@ export default function CustomerWalletPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amountMinor,
+          pin: withdrawPin.trim(),
           momoPhone: withdrawPhone.trim(),
           momoProvider: withdrawProvider,
           idempotencyKey,
@@ -280,6 +308,9 @@ export default function CustomerWalletPage() {
       const data = await res.json();
 
       if (!res.ok || !data.success) {
+        if (data?.code === 'PIN_NOT_SET') {
+          setShowPinSetup(true);
+        }
         setStatusMessage({
           type: 'error',
           text: data?.errors?.[0] || 'Failed to process withdrawal.',
@@ -291,6 +322,7 @@ export default function CustomerWalletPage() {
         setBalanceMinor(data.wallet.availableBalanceMinor);
       }
       setWithdrawAmount('');
+      setWithdrawPin('');
       setStatusMessage({
         type: 'success',
         text: data.message || 'Withdrawal request submitted successfully!',
@@ -303,6 +335,72 @@ export default function CustomerWalletPage() {
       });
     } finally {
       setIsSubmittingWithdraw(false);
+    }
+  };
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMessage(null);
+
+    if (!/^\d{4,6}$/.test(newPin.trim())) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Wallet PIN must be 4 to 6 digits (numbers only).',
+      });
+      return;
+    }
+
+    if (newPin.trim() !== confirmPin.trim()) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Wallet PINs do not match.',
+      });
+      return;
+    }
+
+    if (!accountPassword) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Enter your account password to save your Wallet PIN.',
+      });
+      return;
+    }
+
+    setIsSavingPin(true);
+    try {
+      const res = await fetch('/api/wallet/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: newPin.trim(),
+          accountPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setStatusMessage({
+          type: 'error',
+          text: data?.errors?.[0] || 'Could not save Wallet PIN.',
+        });
+        return;
+      }
+
+      setHasPin(true);
+      setShowPinSetup(false);
+      setNewPin('');
+      setConfirmPin('');
+      setAccountPassword('');
+      setStatusMessage({
+        type: 'success',
+        text: data.message || 'Wallet PIN saved securely!',
+      });
+    } catch {
+      setStatusMessage({
+        type: 'error',
+        text: 'Network error saving Wallet PIN.',
+      });
+    } finally {
+      setIsSavingPin(false);
     }
   };
 
@@ -375,6 +473,70 @@ export default function CustomerWalletPage() {
                 <p className="text-[11px] text-zinc-400">
                   Ready for instant 5/90 bet staking in the Play Arena or Mobile Money withdrawals.
                 </p>
+
+                <div className="flex items-center justify-between pt-2">
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                      hasPin
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                    }`}
+                  >
+                    {hasPin ? '🔒 Withdrawal PIN Active' : '⚠️ Set Wallet PIN to Withdraw'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPinSetup((prev) => !prev)}
+                    className="text-[11px] font-black text-amber-400 hover:underline cursor-pointer"
+                  >
+                    {showPinSetup ? 'Close PIN Setup' : hasPin ? 'Change PIN' : 'Create PIN'}
+                  </button>
+                </div>
+
+                {showPinSetup && (
+                  <form
+                    onSubmit={handleSavePin}
+                    className="mt-2 p-4 rounded-2xl bg-zinc-900/90 border border-amber-500/30 space-y-2.5"
+                  >
+                    <div className="text-[11px] font-black uppercase tracking-wider text-amber-400">
+                      {hasPin ? 'Update Wallet Security PIN' : 'Create Wallet Security PIN'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="4-6 digit PIN"
+                        value={newPin}
+                        onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white font-bold focus:outline-none focus:border-amber-400"
+                      />
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="Confirm PIN"
+                        value={confirmPin}
+                        onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white font-bold focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <input
+                      type="password"
+                      placeholder="Your Account Password (required)"
+                      value={accountPassword}
+                      onChange={(e) => setAccountPassword(e.target.value)}
+                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white font-bold focus:outline-none focus:border-amber-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingPin}
+                      className="w-full py-2.5 rounded-xl bg-amber-400 text-black font-black text-xs uppercase hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingPin ? 'Saving PIN...' : 'Save Wallet PIN'}
+                    </button>
+                  </form>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-900">
@@ -526,9 +688,39 @@ export default function CustomerWalletPage() {
                     )}
                   </div>
 
+                  {!hasPin ? (
+                    <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-2">
+                      <p className="font-bold">
+                        Create a 4–6 digit Wallet PIN first to protect your withdrawals.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowPinSetup(true)}
+                        className="px-4 py-2 rounded-xl bg-amber-400 text-black font-black text-[11px] uppercase cursor-pointer"
+                      >
+                        Create Wallet PIN →
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400">
+                        Wallet PIN (Required)
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="Enter 4-6 digit Wallet PIN"
+                        value={withdrawPin}
+                        onChange={(e) => setWithdrawPin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 px-4 text-white text-xs font-bold tracking-widest focus:outline-none focus:border-emerald-400 transition-all"
+                      />
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    disabled={isSubmittingWithdraw || balanceMinor < 100}
+                    disabled={isSubmittingWithdraw || balanceMinor < 100 || !hasPin}
                     className="w-full rounded-2xl bg-emerald-400 hover:bg-emerald-300 py-3.5 font-black text-black text-xs uppercase tracking-wider shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all cursor-pointer"
                   >
                     {isSubmittingWithdraw

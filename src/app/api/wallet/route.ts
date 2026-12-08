@@ -28,6 +28,8 @@ export async function GET() {
         heldBalanceMinor: true,
         currency: true,
         status: true,
+        pinHash: true,
+        pinLockedUntil: true,
       },
     });
 
@@ -76,6 +78,10 @@ export async function GET() {
         heldBalanceMinor: Number(wallet.heldBalanceMinor),
         currency: wallet.currency,
         status: wallet.status,
+        hasPin: Boolean(wallet.pinHash),
+        pinLockedUntil: wallet.pinLockedUntil
+          ? wallet.pinLockedUntil.toISOString()
+          : null,
       },
       deposits: recentDeposits.map((d) => ({
         id: d.id,

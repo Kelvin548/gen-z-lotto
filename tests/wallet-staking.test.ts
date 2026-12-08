@@ -1,17 +1,25 @@
 import { POST as walletStakePost } from "@/app/api/tickets/wallet-stake/route";
 import { POST as withdrawPost } from "@/app/api/wallet/withdraw/route";
-import { requireAuth } from "@/lib/auth/rbac";
+import { POST as pinPost } from "@/app/api/wallet/pin/route";
+import { POST as payoutPost } from "@/app/api/admin/tickets/[id]/payout/route";
+import { requireAuth, requireRole } from "@/lib/auth/rbac";
 import { getSession } from "@/lib/auth";
+import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { TicketBookingService } from "@/services/ticket-booking.service";
 import { prisma } from "@/lib/db/prisma";
-import { WalletService } from "@/services/wallet.service";
 
 jest.mock("@/lib/auth/rbac", () => ({
   requireAuth: jest.fn(),
+  requireRole: jest.fn(),
 }));
 
 jest.mock("@/lib/auth", () => ({
   getSession: jest.fn(),
+}));
+
+jest.mock("@/lib/auth/password", () => ({
+  hashPassword: jest.fn(),
+  verifyPassword: jest.fn(),
 }));
 
 jest.mock("@/services/ticket-booking.service", () => ({
@@ -20,26 +28,31 @@ jest.mock("@/services/ticket-booking.service", () => ({
   },
 }));
 
-jest.mock("@/services/wallet.service", () => ({
-  WalletService: {
-    debitWallet: jest.fn(),
-  },
-}));
-
 jest.mock("@/lib/db/prisma", () => ({
   prisma: {
+    user: {
+      findUnique: jest.fn(),
+    },
+    ticket: {
+      findUnique: jest.fn(),
+    },
     financialTransaction: {
       findFirst: jest.fn(),
       update: jest.fn(),
     },
     wallet: {
       findUnique: jest.fn(),
+      upsert: jest.fn(),
+      update: jest.fn(),
+    },
+    auditLog: {
+      create: jest.fn(),
     },
     $transaction: jest.fn(),
   },
 }));
 
-describe("Wallet Staking & Withdrawals", () => {
+describe("Wallet Staking, PIN Security, Withdrawals & Winner Wallet Payout", () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -122,25 +135,99 @@ describe("Wallet Staking & Withdrawals", () => {
     expect(data.availableBalanceMinor).toBe(840);
   });
 
-  test("POST /api/wallet/withdraw validates MoMo phone format", async () => {
-    (getSession as jest.Mock).mockResolvedValue({ userId: "u1" });
+  test("POST /api/wallet/pin rejects wrong account password and saves hashed PIN on match", async () => {
+    (requireAuth as jest.Mock).mockResolvedValue({
+      authorized: true,
+      user: { id: "u1", phoneNumber: "+233242760138", status: "ACTIVE" },
+    });
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: "u1",
+      passwordHash: "hashed-pw",
+      phoneNumber: "+233242760138",
+    });
+    (verifyPassword as jest.Mock).mockResolvedValueOnce(false);
 
-    const req = new Request("http://localhost/api/wallet/withdraw", {
+    const badReq = new Request("http://localhost/api/wallet/pin", {
+      method: "POST",
+      body: JSON.stringify({ pin: "1234", accountPassword: "wrong" }),
+    });
+    const badRes = await pinPost(badReq);
+    expect(badRes.status).toBe(403);
+
+    (verifyPassword as jest.Mock).mockResolvedValueOnce(true);
+    (hashPassword as jest.Mock).mockResolvedValue("argon2-pin-hash");
+    (prisma.wallet.upsert as jest.Mock).mockResolvedValue({ id: "w1" });
+
+    const okReq = new Request("http://localhost/api/wallet/pin", {
+      method: "POST",
+      body: JSON.stringify({ pin: "4829", accountPassword: "correct" }),
+    });
+    const okRes = await pinPost(okReq);
+    expect(okRes.status).toBe(200);
+    const okData = await okRes.json();
+    expect(okData.hasPin).toBe(true);
+  });
+
+  test("POST /api/wallet/withdraw enforces Wallet PIN and rejects missing/wrong PIN", async () => {
+    (getSession as jest.Mock).mockResolvedValue({ userId: "u1" });
+    (prisma.wallet.findUnique as jest.Mock).mockResolvedValue({
+      id: "w1",
+      status: "ACTIVE",
+      pinHash: null,
+      pinFailedAttempts: 0,
+      pinLockedUntil: null,
+    });
+
+    const noPinReq = new Request("http://localhost/api/wallet/withdraw", {
       method: "POST",
       body: JSON.stringify({
         amountMinor: 500,
-        momoPhone: "123",
+        pin: "4829",
+        momoPhone: "0242760138",
         momoProvider: "MTN",
-        idempotencyKey: "WD-TEST-12345678",
+        idempotencyKey: "WD-TEST-12345670",
+      }),
+    });
+    const noPinRes = await withdrawPost(noPinReq);
+    expect(noPinRes.status).toBe(403);
+    const noPinData = await noPinRes.json();
+    expect(noPinData.code).toBe("PIN_NOT_SET");
+
+    (prisma.wallet.findUnique as jest.Mock).mockResolvedValue({
+      id: "w1",
+      status: "ACTIVE",
+      pinHash: "argon2-pin-hash",
+      pinFailedAttempts: 0,
+      pinLockedUntil: null,
+    });
+    (verifyPassword as jest.Mock).mockResolvedValueOnce(false);
+
+    const wrongPinReq = new Request("http://localhost/api/wallet/withdraw", {
+      method: "POST",
+      body: JSON.stringify({
+        amountMinor: 500,
+        pin: "4829",
+        momoPhone: "0242760138",
+        momoProvider: "MTN",
+        idempotencyKey: "WD-TEST-12345670",
       }),
     });
 
-    const res = await withdrawPost(req);
-    expect(res.status).toBe(422);
+    const wrongPinRes = await withdrawPost(wrongPinReq);
+    expect(wrongPinRes.status).toBe(403);
+    expect(prisma.wallet.update).toHaveBeenCalledTimes(1);
   });
 
-  test("POST /api/wallet/withdraw debits wallet atomically on valid request", async () => {
+  test("POST /api/wallet/withdraw debits wallet atomically when PIN is valid", async () => {
     (getSession as jest.Mock).mockResolvedValue({ userId: "u1" });
+    (prisma.wallet.findUnique as jest.Mock).mockResolvedValue({
+      id: "w1",
+      status: "ACTIVE",
+      pinHash: "argon2-pin-hash",
+      pinFailedAttempts: 0,
+      pinLockedUntil: null,
+    });
+    (verifyPassword as jest.Mock).mockResolvedValueOnce(true);
     (prisma.financialTransaction.findFirst as jest.Mock).mockResolvedValue(null);
     (prisma.$transaction as jest.Mock).mockImplementation(async (cb) => {
       const tx = {
@@ -176,6 +263,7 @@ describe("Wallet Staking & Withdrawals", () => {
       method: "POST",
       body: JSON.stringify({
         amountMinor: 500,
+        pin: "4829",
         momoPhone: "0242760138",
         momoProvider: "MTN",
         idempotencyKey: "WD-TEST-12345679",
@@ -189,5 +277,65 @@ describe("Wallet Staking & Withdrawals", () => {
     const data = await res.json();
     expect(data.success).toBe(true);
     expect(data.wallet.availableBalanceMinor).toBe(500);
+  });
+
+  test("POST /api/admin/tickets/[id]/payout mode=wallet credits winner wallet atomically", async () => {
+    (requireRole as jest.Mock).mockResolvedValue({
+      authorized: true,
+      user: { id: "admin-1", phoneNumber: "+233544893582", status: "ACTIVE" },
+    });
+    (prisma.ticket.findUnique as jest.Mock).mockResolvedValue({
+      id: "t-win",
+      bookingCode: "BK-WIN999",
+      status: "WON",
+      potentialPayout: BigInt(44000),
+      user: {
+        id: "u-win",
+        phoneNumber: "+233242760138",
+        profile: { fullName: "Winner" },
+      },
+      lines: [
+        {
+          id: "l-win",
+          numbers: {
+            wonAmountGhs: 440,
+            drawName: "Lucky Tuesday",
+            payoutTransferred: false,
+          },
+        },
+      ],
+    });
+    (prisma.financialTransaction.findFirst as jest.Mock).mockResolvedValue(null);
+
+    const mockWalletUpdate = jest.fn().mockResolvedValue({ id: "w-win" });
+    const mockLedgerCreate = jest.fn().mockResolvedValue({ id: "le-win" });
+
+    (prisma.$transaction as jest.Mock).mockImplementation(async (cb) => {
+      const tx = {
+        wallet: {
+          upsert: jest.fn().mockResolvedValue({ id: "w-win", status: "ACTIVE" }),
+          update: mockWalletUpdate,
+        },
+        ticketLine: { update: jest.fn() },
+        financialTransaction: {
+          create: jest.fn().mockResolvedValue({ id: "ft-win" }),
+        },
+        ledgerEntry: { create: mockLedgerCreate },
+        auditLog: { create: jest.fn() },
+      };
+      return cb(tx);
+    });
+
+    const req = new Request("http://localhost/api/admin/tickets/t-win/payout", {
+      method: "POST",
+      body: JSON.stringify({ mode: "wallet" }),
+    });
+    const res = await payoutPost(req, { params: Promise.resolve({ id: "t-win" }) });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.success).toBe(true);
+    expect(data.mode).toBe("wallet");
+    expect(mockWalletUpdate).toHaveBeenCalledTimes(1);
+    expect(mockLedgerCreate).toHaveBeenCalledTimes(1);
   });
 });

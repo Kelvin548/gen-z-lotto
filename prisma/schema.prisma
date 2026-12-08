@@ -164,6 +164,9 @@ model Wallet {
   heldBalanceMinor      BigInt       @default(0) @map("held_balance_minor") // Integer minor units (Pesewas)
   currency              String       @default("GHS")
   status                WalletStatus @default(ACTIVE)
+  pinHash               String?      @map("pin_hash")
+  pinFailedAttempts     Int          @default(0) @map("pin_failed_attempts")
+  pinLockedUntil        DateTime?    @map("pin_locked_until")
   createdAt             DateTime     @default(now()) @map("created_at")
   updatedAt             DateTime     @updatedAt @map("updated_at")
 

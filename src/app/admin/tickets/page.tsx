@@ -203,12 +203,14 @@ export default function AdminAllTicketsPage() {
 
   const handlePayWinner = async (
     ticket: AdminTicketItem,
-    mode: 'paystack' | 'manual'
+    mode: 'wallet' | 'paystack' | 'manual'
   ) => {
     const recipientPhone = ticket.momoPhone || ticket.customerPhone;
     const providerLabel = (ticket.momoProvider || 'MTN').toUpperCase();
     const confirmText =
-      mode === 'paystack'
+      mode === 'wallet'
+        ? `Credit GH₵ ${ticket.wonAmountGhs.toFixed(2)} directly into ${ticket.customerPhone}'s Gen Z Lotto Wallet for ${ticket.bookingCode}?`
+        : mode === 'paystack'
         ? `Transfer GH₵ ${ticket.wonAmountGhs.toFixed(2)} via Paystack MoMo to ${recipientPhone} (${providerLabel}) for ${ticket.bookingCode}?`
         : `Mark GH₵ ${ticket.wonAmountGhs.toFixed(2)} as manually transferred via MoMo to ${recipientPhone} (${providerLabel}) for ${ticket.bookingCode}?`;
 
@@ -681,6 +683,13 @@ export default function AdminAllTicketsPage() {
 
                             {!t.payoutTransferred ? (
                               <>
+                                <button
+                                  disabled={isBusy}
+                                  onClick={() => handlePayWinner(t, 'wallet')}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-400 text-black font-black text-[10px] uppercase hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                                >
+                                  💰 Pay to Wallet
+                                </button>
                                 <button
                                   disabled={isBusy}
                                   onClick={() => handlePayWinner(t, 'paystack')}
