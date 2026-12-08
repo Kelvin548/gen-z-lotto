@@ -4,12 +4,12 @@ import { z } from "zod";
 import {
   FinancialTransactionStatus,
   FinancialTransactionType,
+  LedgerEntryDirection,
   Prisma,
   WalletStatus,
 } from "@prisma/client";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db/prisma";
-import { WalletService } from "@/services/wallet.service";
 import {
   normalizeGhanaMomoPhone,
   transferPaystackMobileMoney,
@@ -119,6 +119,12 @@ export async function POST(request: Request) {
     const result = await prisma.$transaction(async (tx) => {
       const wallet = await tx.wallet.findUnique({
         where: { userId },
+        select: {
+          id: true,
+          status: true,
+          currency: true,
+          availableBalanceMinor: true,
+        },
       });
 
       if (!wallet) {
@@ -138,63 +144,80 @@ export async function POST(request: Request) {
         .toString("hex")
         .toUpperCase()}`;
 
-      const { updatedWallet, transaction } = await WalletService.debitWallet(
-        userId,
-        amountBigInt,
-        FinancialTransactionType.WITHDRAWAL,
-        withdrawReference,
-        tx,
-        idempotencyKey
-      );
+      const updatedWallet = await tx.wallet.update({
+        where: { id: wallet.id },
+        data: {
+          availableBalanceMinor: { decrement: amountBigInt },
+        },
+        select: {
+          id: true,
+          availableBalanceMinor: true,
+        },
+      });
 
-      if (transaction?.id) {
-        await tx.financialTransaction.update({
-          where: { id: transaction.id },
-          data: {
-            paymentProvider: normalizedPhone ? "MOMO_WITHDRAWAL" : "WALLET",
-            metadata: {
-              momoPhone: normalizedPhone,
-              momoProvider: providerLabel,
-              requestedAt: new Date().toISOString(),
-            } as Prisma.InputJsonValue,
-          },
-        });
-      }
+      const transaction = await tx.financialTransaction.create({
+        data: {
+          reference: withdrawReference,
+          idempotencyKey,
+          type: FinancialTransactionType.WITHDRAWAL,
+          status: FinancialTransactionStatus.COMPLETED,
+          amountMinor: amountBigInt,
+          currency: wallet.currency,
+          actorId: userId,
+          paymentProvider: normalizedPhone ? "MOMO_WITHDRAWAL" : "WALLET",
+          metadata: {
+            momoPhone: normalizedPhone,
+            momoProvider: providerLabel,
+            requestedAt: new Date().toISOString(),
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      await tx.ledgerEntry.create({
+        data: {
+          transactionId: transaction.id,
+          walletId: wallet.id,
+          direction: LedgerEntryDirection.DEBIT,
+          amountMinor: amountBigInt,
+          currency: wallet.currency,
+          description: normalizedPhone
+            ? `MoMo withdrawal to ${normalizedPhone} (${providerLabel})`
+            : `Wallet withdrawal (${withdrawReference})`,
+        },
+      });
 
       await tx.auditLog.create({
         data: {
           action: "WITHDRAWAL_REQUESTED",
           entity: "Wallet",
-          entityId: updatedWallet.id,
-          payload: JSON.stringify({
+          entityId: wallet.id,
+          payload: {
             amountMinor,
-            currency: "GHS",
+            currency: wallet.currency,
             reference: withdrawReference,
             momoPhone: normalizedPhone,
             momoProvider: providerLabel,
             idempotencyKey,
-            transactionId: transaction?.id ?? null,
-          }),
+            transactionId: transaction.id,
+          } as Prisma.InputJsonValue,
         },
       });
 
       return {
         updatedWallet,
         reference: withdrawReference,
-        transactionId: transaction?.id || "N/A",
+        transactionId: transaction.id,
       };
     });
 
     let finalStatus: FinancialTransactionStatus =
       FinancialTransactionStatus.COMPLETED;
-    let statusMessage = "Withdrawal processed successfully.";
+    let statusMessage = `Withdrawal of GH₵ ${(amountMinor / 100).toFixed(
+      2
+    )} processed successfully.`;
 
     // Attempt live Paystack MoMo transfer when a MoMo number and secret key exist
-    if (
-      normalizedPhone &&
-      process.env.PAYSTACK_SECRET_KEY &&
-      result.transactionId !== "N/A"
-    ) {
+    if (normalizedPhone && process.env.PAYSTACK_SECRET_KEY) {
       try {
         const transferRes = await transferPaystackMobileMoney({
           name: normalizedPhone,

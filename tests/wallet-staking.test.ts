@@ -148,20 +148,24 @@ describe("Wallet Staking & Withdrawals", () => {
           findUnique: jest.fn().mockResolvedValue({
             id: "w1",
             status: "ACTIVE",
+            currency: "GHS",
             availableBalanceMinor: BigInt(1000),
+          }),
+          update: jest.fn().mockResolvedValue({
+            id: "w1",
+            availableBalanceMinor: BigInt(500),
           }),
         },
         financialTransaction: {
-          update: jest.fn(),
+          create: jest.fn().mockResolvedValue({ id: "tx-1" }),
+        },
+        ledgerEntry: {
+          create: jest.fn().mockResolvedValue({ id: "le-1" }),
         },
         auditLog: {
-          create: jest.fn(),
+          create: jest.fn().mockResolvedValue({ id: "al-1" }),
         },
       };
-      (WalletService.debitWallet as jest.Mock).mockResolvedValue({
-        updatedWallet: { id: "w1", availableBalanceMinor: BigInt(500) },
-        transaction: { id: "tx-1" },
-      });
       return cb(tx);
     });
 
