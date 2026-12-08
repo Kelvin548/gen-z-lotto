@@ -12,15 +12,12 @@ export default function PublicShell({ children }: { children: React.ReactNode })
         <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-zinc-300">
           <Link href="/how-it-works" className="hover:text-yellow-400 transition">How It Works</Link>
           <Link href="/results" className="hover:text-yellow-400 transition">Results</Link>
-          <Link href="/pricing" className="hover:text-yellow-400 transition">Pricing & Odds</Link>
+          <Link href="/pricing" className="hover:text-yellow-400 transition">Pricing &amp; Odds</Link>
           <Link href="/responsible-gaming" className="hover:text-yellow-400 transition">Responsible Gaming</Link>
         </nav>
         <div className="flex items-center gap-4">
           <Link href="/customer/play" className="text-sm font-semibold px-5 py-2.5 rounded-xl gold-gradient-bg text-obsidian hover:opacity-90 transition shadow-lg shadow-yellow-500/20">
             Play Now
-          </Link>
-          <Link href="/admin/dashboard" className="text-xs font-semibold px-3 py-2 rounded-xl bg-zinc-900 border border-yellow-500/20 text-yellow-400 hover:bg-zinc-800 transition">
-            Admin
           </Link>
         </div>
       </header>
@@ -38,7 +35,7 @@ export default function PublicShell({ children }: { children: React.ReactNode })
             <span className="font-bold text-white tracking-wider">GEN Z LOTTO © 2026</span>
           </div>
           <div className="flex flex-wrap items-center gap-6">
-            <Link href="/terms" className="hover:text-yellow-400 transition">Terms & Conditions</Link>
+            <Link href="/terms" className="hover:text-yellow-400 transition">Terms &amp; Conditions</Link>
             <Link href="/privacy" className="hover:text-yellow-400 transition">Privacy Policy</Link>
             <Link href="/responsible-gaming" className="hover:text-yellow-400 transition">Responsible Gaming</Link>
             <Link href="/contact" className="hover:text-yellow-400 transition">Contact Support</Link>

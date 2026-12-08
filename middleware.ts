@@ -8,12 +8,12 @@ const JWT_SECRET = new TextEncoder().encode(
 );
 
 const PROTECTED_ROUTES = [
-  '/wallet', 
-  '/tickets', 
-  '/play', 
-  '/account', 
-  '/results', 
-  '/admin'
+  '/wallet',
+  '/tickets',
+  '/play',
+  '/account',
+  '/results',
+  '/admin',
 ];
 
 export async function middleware(request: NextRequest) {
@@ -35,9 +35,14 @@ export async function middleware(request: NextRequest) {
     }
 
     try {
-      await jwtVerify(sessionToken, JWT_SECRET);
+      const { payload } = await jwtVerify(sessionToken, JWT_SECRET);
+
+      if (pathname.startsWith('/admin') && payload.role !== 'ADMIN') {
+        return NextResponse.redirect(new URL('/customer/dashboard', request.url));
+      }
     } catch {
       const loginUrl = new URL('/auth/login', request.url);
+      loginUrl.searchParams.set('from', pathname);
       return NextResponse.redirect(loginUrl);
     }
   }
