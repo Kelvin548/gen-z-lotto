@@ -8,6 +8,7 @@ import {
   formatWinningNumberRow,
   slugifyDrawName,
 } from "@/lib/lottery/results-helper";
+import { ResultEvaluationService } from "@/services/result-evaluation.service";
 
 const PublishResultSchema = z.object({
   drawName: z.string().min(2, "Draw name is required."),
@@ -140,10 +141,17 @@ export async function POST(request: Request) {
       return winningRecord;
     });
 
+    const evaluation = await ResultEvaluationService.evaluateDrawResults({
+      drawName,
+      date,
+      winningNumbers: formattedWinning,
+    });
+
     return NextResponse.json(
       {
         success: true,
         result: formatWinningNumberRow(saved),
+        evaluation,
       },
       { status: 201 }
     );

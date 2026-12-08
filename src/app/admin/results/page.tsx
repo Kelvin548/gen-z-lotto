@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import FloatingBubbles from '@/components/FloatingBubbles';
 
 const drawsList = [
@@ -20,6 +21,27 @@ interface PublishedResultItem {
   machineNumbers: string[];
 }
 
+interface WinnerMatchItem {
+  ticketId: string;
+  bookingCode: string;
+  customerPhone: string;
+  momoPhone: string | null;
+  momoProvider: string | null;
+  gameType: string;
+  numbers: number[];
+  matchedNumbers: number[];
+  wonAmountGhs: number;
+}
+
+interface EvaluationBannerData {
+  drawName: string;
+  date: string;
+  totalEvaluated: number;
+  winnersCount: number;
+  totalWinGhs: number;
+  winners: WinnerMatchItem[];
+}
+
 export default function AdminResultsPage() {
   const [selectedDraw, setSelectedDraw] = useState(drawsList[0]);
   const [drawDate, setDrawDate] = useState(new Date().toISOString().split('T')[0]);
@@ -29,7 +51,9 @@ export default function AdminResultsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [evaluationBanner, setEvaluationBanner] = useState<EvaluationBannerData | null>(null);
 
   const loadResults = useCallback(async () => {
     try {
@@ -101,11 +125,17 @@ export default function AdminResultsPage() {
         return;
       }
 
-      alert(
-        editingId
-          ? `Winning numbers successfully updated for ${selectedDraw}!`
-          : `Winning numbers successfully published for ${selectedDraw} (visible across all phones & laptops)!`
-      );
+      if (data.evaluation) {
+        setEvaluationBanner({
+          drawName: selectedDraw,
+          date: drawDate,
+          totalEvaluated: data.evaluation.totalEvaluated ?? 0,
+          winnersCount: data.evaluation.winnersCount ?? 0,
+          totalWinGhs: data.evaluation.totalWinGhs ?? 0,
+          winners: Array.isArray(data.evaluation.winners) ? data.evaluation.winners : [],
+        });
+      }
+
       setEditingId(null);
       setWinningNumbers(['', '', '', '', '']);
       setMachineNumbers(['', '', '', '', '']);
@@ -114,6 +144,37 @@ export default function AdminResultsPage() {
       alert('Network error publishing draw results.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCheckTickets = async (resItem: PublishedResultItem) => {
+    setCheckingId(resItem.id);
+    try {
+      const res = await fetch('/api/admin/results/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resultId: resItem.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        alert(data?.errors?.[0] || 'Failed to check tickets for this draw.');
+        return;
+      }
+      if (data.evaluation) {
+        setEvaluationBanner({
+          drawName: resItem.drawName,
+          date: resItem.date,
+          totalEvaluated: data.evaluation.totalEvaluated ?? 0,
+          winnersCount: data.evaluation.winnersCount ?? 0,
+          totalWinGhs: data.evaluation.totalWinGhs ?? 0,
+          winners: Array.isArray(data.evaluation.winners) ? data.evaluation.winners : [],
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch {
+      alert('Network error checking tickets.');
+    } finally {
+      setCheckingId(null);
     }
   };
 
@@ -165,7 +226,7 @@ export default function AdminResultsPage() {
         </div>
         <h2 className="text-2xl font-black tracking-tight text-white">Publish &amp; Manage Results</h2>
         <p className="text-xs text-zinc-400 mt-0.5">
-          Published winning numbers save directly to the database so every player on any phone or laptop sees them immediately.
+          Published winning numbers automatically verify matching customer tickets for that draw &amp; date and alert you immediately.
         </p>
       </div>
 
@@ -178,6 +239,76 @@ export default function AdminResultsPage() {
           >
             Sign In
           </a>
+        </div>
+      )}
+
+      {evaluationBanner && (
+        <div
+          className={`relative z-10 rounded-2xl p-4 sm:p-5 border shadow-xl space-y-3 ${
+            evaluationBanner.winnersCount > 0
+              ? 'bg-emerald-950/85 border-emerald-400/50'
+              : 'bg-zinc-950/90 border-amber-500/30'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                {evaluationBanner.winnersCount > 0
+                  ? '🏆 WINNER ALERT — TICKETS MATCHED!'
+                  : '✓ TICKET VERIFICATION COMPLETE'}
+              </div>
+              <h3 className="text-base font-black text-white mt-0.5">
+                {evaluationBanner.drawName} ({evaluationBanner.date}) — Checked{' '}
+                {evaluationBanner.totalEvaluated} ticket(s)
+              </h3>
+            </div>
+            <Link
+              href="/admin/tickets"
+              className="px-4 py-2 rounded-xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition"
+            >
+              Open All Tickets &amp; Pay Winners →
+            </Link>
+          </div>
+
+          {evaluationBanner.winnersCount > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-emerald-200">
+                Found {evaluationBanner.winnersCount} winning ticket(s) totaling GH₵{' '}
+                {evaluationBanner.totalWinGhs.toFixed(2)}. Notify them &amp; send MoMo payouts from All Tickets:
+              </p>
+              <div className="space-y-2">
+                {evaluationBanner.winners.map((w) => (
+                  <div
+                    key={w.ticketId}
+                    className="rounded-xl bg-black/40 border border-emerald-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-mono font-black text-yellow-400 mr-2">
+                        {w.bookingCode}
+                      </span>
+                      <span className="font-bold text-white">
+                        {w.momoPhone || w.customerPhone}
+                      </span>
+                      <span className="text-zinc-400 ml-2">({w.gameType})</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-emerald-300 font-bold">
+                        Matched: {w.matchedNumbers.map((n) => (n < 10 ? `0${n}` : n)).join(', ')}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-400 text-black font-black">
+                        WON GH₵ {Number(w.wonAmountGhs).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-400">
+              Result saved and synced. No staked tickets matched winning combinations for{' '}
+              {evaluationBanner.drawName} on {evaluationBanner.date}.
+            </p>
+          )}
         </div>
       )}
 
@@ -278,10 +409,10 @@ export default function AdminResultsPage() {
           className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-wider hover:opacity-90 disabled:opacity-50 transition shadow-md shadow-yellow-500/20 cursor-pointer"
         >
           {submitting
-            ? 'Saving to Database...'
+            ? 'Saving & Checking Tickets...'
             : editingId
-            ? 'Update Published Result'
-            : 'Publish Results →'}
+            ? 'Update Published Result & Re-Check Tickets'
+            : 'Publish Results & Check Winners →'}
         </button>
       </form>
 
@@ -326,6 +457,13 @@ export default function AdminResultsPage() {
                 </div>
 
                 <div className="flex items-center gap-2 pt-2 border-t border-zinc-900">
+                  <button
+                    disabled={checkingId === res.id}
+                    onClick={() => handleCheckTickets(res)}
+                    className="flex-1 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold hover:bg-emerald-500 hover:text-black disabled:opacity-50 transition cursor-pointer shadow"
+                  >
+                    {checkingId === res.id ? 'Checking...' : 'Check Winners'}
+                  </button>
                   <button
                     onClick={() => handleEdit(res)}
                     className="flex-1 py-1.5 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 text-[11px] font-bold hover:bg-yellow-500 hover:text-black transition cursor-pointer shadow"

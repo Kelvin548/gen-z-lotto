@@ -95,6 +95,16 @@ export async function GET(request: Request) {
         yesterdayCount: formatted.filter((t) => t.dateKey === yesterdayKey)
           .length,
         pendingConfirmCount: formatted.filter((t) => !t.adminConfirmed).length,
+        wonCount: formatted.filter((t) => t.status === "WON").length,
+        unnotifiedWinnersCount: formatted.filter(
+          (t) => t.status === "WON" && !t.winnerNotified
+        ).length,
+        pendingPayoutWinnersCount: formatted.filter(
+          (t) => t.status === "WON" && !t.payoutTransferred
+        ).length,
+        wonTotalGhs: formatted
+          .filter((t) => t.status === "WON")
+          .reduce((sum, t) => sum + t.wonAmountGhs, 0),
         todayStakeGhs: todayStakeMinor / 100,
         totalStakeGhs: totalStakeMinor / 100,
       },

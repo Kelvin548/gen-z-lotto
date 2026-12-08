@@ -16,6 +16,12 @@ interface CustomerTicket {
   minWinGhs: number;
   status: string;
   adminConfirmed: boolean;
+  wonAmountGhs: number;
+  matchedNumbers: number[];
+  winnerNotified: boolean;
+  winnerMessage: string | null;
+  payoutTransferred: boolean;
+  payoutReference: string | null;
   momoPhone: string | null;
   momoProvider: string | null;
   createdAt: string;
@@ -73,6 +79,16 @@ export default function MyTicketsPage() {
 
   const todayKey = new Date().toISOString().slice(0, 10);
 
+  const winningTickets = useMemo(
+    () => tickets.filter((t) => t.status === 'WON'),
+    [tickets]
+  );
+
+  const totalWonGhs = useMemo(
+    () => winningTickets.reduce((sum, t) => sum + Number(t.wonAmountGhs || 0), 0),
+    [winningTickets]
+  );
+
   const filteredTickets = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return tickets.filter((t) => {
@@ -114,6 +130,50 @@ export default function MyTicketsPage() {
           + Place New Bet
         </Link>
       </div>
+
+      {winningTickets.length > 0 && (
+        <div className="rounded-3xl bg-gradient-to-r from-emerald-950/90 via-emerald-900/50 to-amber-950/70 border border-emerald-400/60 p-6 shadow-2xl space-y-3">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black uppercase tracking-widest">
+            🎉 Winning Notification
+          </div>
+          <h3 className="text-xl sm:text-2xl font-black text-white">
+            CONGRATULATIONS! YOU WON GH₵ {totalWonGhs.toFixed(2)}
+          </h3>
+          <div className="space-y-2">
+            {winningTickets.map((wt) => (
+              <div
+                key={wt.id}
+                className="rounded-2xl bg-black/40 border border-emerald-500/30 p-3.5 text-xs text-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div className="space-y-1">
+                  <div className="font-bold text-white">
+                    {wt.winnerMessage ||
+                      `Ticket ${wt.bookingCode} (${wt.drawName}) WON GH₵ ${Number(
+                        wt.wonAmountGhs || 0
+                      ).toFixed(2)}!`}
+                  </div>
+                  {Array.isArray(wt.matchedNumbers) && wt.matchedNumbers.length > 0 && (
+                    <div className="text-[11px] text-emerald-300">
+                      Matched Numbers: {wt.matchedNumbers.map((n) => (n < 10 ? `0${n}` : n)).join(', ')}
+                    </div>
+                  )}
+                </div>
+                <span
+                  className={`px-3 py-1.5 rounded-xl font-black text-[11px] shrink-0 ${
+                    wt.payoutTransferred
+                      ? 'bg-emerald-400 text-black'
+                      : 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                  }`}
+                >
+                  {wt.payoutTransferred
+                    ? `Paid via MoMo ✓`
+                    : `MoMo Payout Pending (${wt.momoPhone || 'Registered Number'})`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {unauthorized ? (
         <div className="bg-zinc-950/80 border border-amber-500/30 rounded-3xl p-10 text-center space-y-4">
@@ -206,72 +266,112 @@ export default function MyTicketsPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              {visibleTickets.map((ticket) => (
-                <div
-                  key={ticket.id}
-                  className="bg-zinc-950/80 backdrop-blur-xl border border-zinc-800/80 hover:border-amber-500/40 rounded-3xl p-6 shadow-xl transition-all space-y-4 text-white"
-                >
-                  <div className="flex flex-wrap items-center justify-between border-b border-zinc-900 pb-4 gap-2">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-sm font-black font-mono text-amber-400">
-                        {ticket.bookingCode}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-200">
-                        {getDateLabel(ticket.dateKey)}
-                      </span>
-                      <span className="text-xs font-semibold text-zinc-400">
-                        {new Date(ticket.createdAt).toLocaleString()}
-                      </span>
+              {visibleTickets.map((ticket) => {
+                const isWinner = ticket.status === 'WON';
+                return (
+                  <div
+                    key={ticket.id}
+                    className={`backdrop-blur-xl rounded-3xl p-6 shadow-xl transition-all space-y-4 text-white border ${
+                      isWinner
+                        ? 'bg-emerald-950/40 border-emerald-400/60 hover:border-emerald-300'
+                        : 'bg-zinc-950/80 border-zinc-800/80 hover:border-amber-500/40'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between border-b border-zinc-900 pb-4 gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-sm font-black font-mono text-amber-400">
+                          {ticket.bookingCode}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-200">
+                          {getDateLabel(ticket.dateKey)}
+                        </span>
+                        <span className="text-xs font-semibold text-zinc-400">
+                          {new Date(ticket.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[10px] font-black uppercase tracking-widest">
+                          {ticket.gameType}
+                        </span>
+                        {isWinner ? (
+                          <span className="px-3 py-1 rounded-full bg-emerald-400 text-black text-[10px] font-black uppercase tracking-widest">
+                            🏆 WON GH₵ {Number(ticket.wonAmountGhs || 0).toFixed(2)}
+                          </span>
+                        ) : ticket.status === 'LOST' ? (
+                          <span className="px-3 py-1 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-400 text-[10px] font-black uppercase tracking-widest">
+                            Checked — Not Won
+                          </span>
+                        ) : (
+                          <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase tracking-widest">
+                            {ticket.adminConfirmed ? 'Staked ✓' : ticket.status}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[10px] font-black uppercase tracking-widest">
-                        {ticket.gameType}
-                      </span>
-                      <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase tracking-widest">
-                        {ticket.adminConfirmed ? 'Staked ✓' : ticket.status}
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="text-xs text-zinc-300">
-                    Draw: <strong className="text-white">{ticket.drawName}</strong> • Lines:{' '}
-                    <strong className="text-white">{ticket.lines}</strong>
-                  </div>
+                    <div className="text-xs text-zinc-300">
+                      Draw: <strong className="text-white">{ticket.drawName}</strong> • Lines:{' '}
+                      <strong className="text-white">{ticket.lines}</strong>
+                    </div>
 
-                  <div className="space-y-2">
-                    <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block">
-                      Selected Numbers:
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {ticket.numbers.map((num, i) => (
-                        <div
-                          key={i}
-                          className="w-10 h-10 rounded-xl bg-amber-400 text-black font-black text-xs flex items-center justify-center shadow-md shadow-amber-400/20"
-                        >
-                          {num < 10 ? `0${num}` : num}
-                        </div>
-                      ))}
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block">
+                        Selected Numbers:
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {ticket.numbers.map((num, i) => {
+                          const isMatched =
+                            Array.isArray(ticket.matchedNumbers) &&
+                            ticket.matchedNumbers.includes(num);
+                          return (
+                            <div
+                              key={i}
+                              className={`w-10 h-10 rounded-xl font-black text-xs flex items-center justify-center shadow-md ${
+                                isMatched
+                                  ? 'bg-emerald-400 text-black ring-2 ring-emerald-200 shadow-emerald-400/30'
+                                  : 'bg-amber-400 text-black shadow-amber-400/20'
+                              }`}
+                            >
+                              {num < 10 ? `0${num}` : num}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between pt-3 border-t border-zinc-900 gap-2 text-xs">
-                    <div className="text-zinc-400">
-                      Total Paid:{' '}
-                      <strong className="text-amber-400">
-                        GH₵ {ticket.totalStakeGhs.toFixed(2)}
-                      </strong>
-                    </div>
-                    <div className="text-zinc-400">
-                      Payment:{' '}
-                      <strong className="text-white">
-                        {ticket.momoProvider
-                          ? `${ticket.momoProvider.toUpperCase()} MoMo (${ticket.momoPhone || ''})`
-                          : 'Paystack'}
-                      </strong>
+                    {isWinner && (
+                      <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          {ticket.winnerMessage ||
+                            `Congratulations! Your ticket matched winning draw numbers.`}
+                        </span>
+                        <span className="font-black text-emerald-300">
+                          {ticket.payoutTransferred
+                            ? `Paid via MoMo (${ticket.payoutReference || 'Completed'}) ✓`
+                            : 'MoMo Transfer Pending'}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between pt-3 border-t border-zinc-900 gap-2 text-xs">
+                      <div className="text-zinc-400">
+                        Total Paid:{' '}
+                        <strong className="text-amber-400">
+                          GH₵ {ticket.totalStakeGhs.toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="text-zinc-400">
+                        Payment:{' '}
+                        <strong className="text-white">
+                          {ticket.momoProvider
+                            ? `${ticket.momoProvider.toUpperCase()} MoMo (${ticket.momoPhone || ''})`
+                            : 'Paystack'}
+                        </strong>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               {hiddenCount > 0 && (
                 <div className="text-center pt-2">

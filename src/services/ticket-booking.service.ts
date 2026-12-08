@@ -145,12 +145,25 @@ export class TicketBookingService {
         .toUpperCase()}`;
 
       const cleanNumbers = Array.isArray(betDetails.numbers)
-        ? betDetails.numbers.filter((n): n is number => typeof n === "number")
+        ? betDetails.numbers
+            .map((n) => (typeof n === "number" ? n : Number(n)))
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= 90)
         : [];
 
+      const parsedMinWin = Number(betDetails.minWin);
+      const parsedMaxWin = Number(betDetails.maxWin);
+      const parsedLines = Number(betDetails.lines);
+      const parsedStakePerLine = Number(betDetails.stakePerLine);
+      const parsedBanker =
+        betDetails.bankerNumber !== null &&
+        betDetails.bankerNumber !== undefined &&
+        String(betDetails.bankerNumber).trim() !== ""
+          ? Number(betDetails.bankerNumber)
+          : null;
+
       const potentialPayoutMinor =
-        typeof betDetails.minWin === "number" && betDetails.minWin > 0
-          ? BigInt(Math.round(betDetails.minWin * 100))
+        !isNaN(parsedMinWin) && parsedMinWin > 0
+          ? BigInt(Math.round(parsedMinWin * 100))
           : null;
 
       const ticket = await tx.ticket.create({
@@ -166,8 +179,8 @@ export class TicketBookingService {
       });
 
       const lineStakeMinor =
-        typeof betDetails.stakePerLine === "number" && betDetails.stakePerLine > 0
-          ? BigInt(Math.round(betDetails.stakePerLine * 100))
+        !isNaN(parsedStakePerLine) && parsedStakePerLine > 0
+          ? BigInt(Math.round(parsedStakePerLine * 100))
           : amountMinor;
 
       await tx.ticketLine.create({
@@ -177,13 +190,17 @@ export class TicketBookingService {
           lineStakeMinor,
           numbers: {
             numbers: cleanNumbers,
-            bankerNumber: betDetails.bankerNumber ?? null,
+            bankerNumber:
+              parsedBanker !== null && !isNaN(parsedBanker) ? parsedBanker : null,
             gameType: gameTypeName,
             drawName,
-            lines: betDetails.lines ?? 1,
-            stakePerLine: betDetails.stakePerLine ?? Number(amountMinor) / 100,
-            minWin: betDetails.minWin ?? 0,
-            maxWin: betDetails.maxWin ?? 0,
+            lines: !isNaN(parsedLines) && parsedLines > 0 ? parsedLines : 1,
+            stakePerLine:
+              !isNaN(parsedStakePerLine) && parsedStakePerLine > 0
+                ? parsedStakePerLine
+                : Number(amountMinor) / 100,
+            minWin: !isNaN(parsedMinWin) && parsedMinWin > 0 ? parsedMinWin : 0,
+            maxWin: !isNaN(parsedMaxWin) && parsedMaxWin > 0 ? parsedMaxWin : 0,
             closingTime: betDetails.closingTime ?? null,
             momoPhone: momoPhone ?? betDetails.momoPhone ?? null,
             momoProvider: momoProvider ?? betDetails.momoProvider ?? null,

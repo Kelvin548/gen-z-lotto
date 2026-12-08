@@ -10,6 +10,10 @@ export default function AdminDashboardPage() {
     todayCount: 0,
     yesterdayCount: 0,
     pendingConfirmCount: 0,
+    wonCount: 0,
+    unnotifiedWinnersCount: 0,
+    pendingPayoutWinnersCount: 0,
+    wonTotalGhs: 0,
     todayStakeGhs: 0,
     totalStakeGhs: 0,
   });
@@ -59,6 +63,30 @@ export default function AdminDashboardPage() {
         </Link>
       </div>
 
+      {stats.wonCount > 0 && (
+        <div className="relative z-10 rounded-3xl bg-gradient-to-r from-emerald-950/90 via-emerald-900/40 to-amber-950/60 border border-emerald-400/50 p-5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-[10px] font-black uppercase tracking-widest text-emerald-300">
+              🏆 Winning Tickets Alert
+            </div>
+            <h2 className="text-lg font-black text-white">
+              {stats.wonCount} Winning Ticket(s) • GH₵ {Number(stats.wonTotalGhs || 0).toFixed(2)} Total Payout
+            </h2>
+            <p className="text-xs text-emerald-200/80">
+              {stats.pendingPayoutWinnersCount > 0
+                ? `${stats.pendingPayoutWinnersCount} awaiting MoMo payout (${stats.unnotifiedWinnersCount} unnotified). Go to All Tickets to notify & pay via MoMo.`
+                : 'All detected winning tickets have received MoMo payout.'}
+            </p>
+          </div>
+          <Link
+            href="/admin/tickets"
+            className="px-5 py-2.5 rounded-xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition shrink-0"
+          >
+            Notify &amp; Pay Winners →
+          </Link>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 relative z-10">
         <div className="bg-zinc-950/80 backdrop-blur-xl p-5 rounded-2xl border border-yellow-500/20 shadow-xl space-y-1">
           <span className="text-zinc-400 text-[10px] font-semibold uppercase tracking-wider">
@@ -86,10 +114,14 @@ export default function AdminDashboardPage() {
         </div>
         <div className="bg-zinc-950/80 backdrop-blur-xl p-5 rounded-2xl border border-yellow-500/20 shadow-xl space-y-1">
           <span className="text-zinc-400 text-[10px] font-semibold uppercase tracking-wider">
-            Pending to Stake
+            {stats.wonCount > 0 ? 'Pending Payouts / Queue' : 'Pending to Stake'}
           </span>
           <h2 className="text-2xl sm:text-3xl font-black text-amber-400">
-            {loading ? '...' : stats.pendingConfirmCount}
+            {loading
+              ? '...'
+              : stats.wonCount > 0
+              ? `${stats.pendingPayoutWinnersCount} Win / ${stats.pendingConfirmCount}`
+              : stats.pendingConfirmCount}
           </h2>
         </div>
       </div>
@@ -140,21 +172,30 @@ export default function AdminDashboardPage() {
                     {t.drawName} <span className="text-amber-400 font-bold">({t.gameType})</span>
                   </td>
                   <td className="py-3 px-2 font-mono font-bold text-amber-300">
-                    {Array.isArray(t.numbers) ? t.numbers.join(', ') : ''}
+                    {Array.isArray(t.numbers)
+                      ? t.numbers.map((n: number) => (n < 10 ? `0${n}` : n)).join(', ')
+                      : ''}
                   </td>
                   <td className="py-3 px-2 font-black text-white">
                     GH₵ {Number(t.totalStakeGhs || 0).toFixed(2)}
                   </td>
                   <td className="py-3 px-2">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        t.adminConfirmed
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                          : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                      }`}
-                    >
-                      {t.adminConfirmed ? 'Staked ✓' : 'Needs Staking'}
-                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {t.status === 'WON' && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-emerald-500/20 text-emerald-300 border-emerald-400/50">
+                          🏆 WON GH₵ {Number(t.wonAmountGhs || 0).toFixed(2)}
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          t.adminConfirmed
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                            : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                        }`}
+                      >
+                        {t.adminConfirmed ? 'Staked ✓' : 'Needs Staking'}
+                      </span>
+                    </div>
                   </td>
                 </tr>
               ))}

@@ -290,3 +290,112 @@ export async function submitPaystackChargeOtp(params: {
     params.reference
   );
 }
+
+export type PaystackMoMoTransferBankCode = "MTN" | "VOD" | "ATL";
+
+export function mapMomoProviderToTransferBankCode(
+  provider: string
+): PaystackMoMoTransferBankCode {
+  const chargeCode = mapMomoProviderToPaystack(provider);
+  if (chargeCode === "vod") return "VOD";
+  if (chargeCode === "atl") return "ATL";
+  return "MTN";
+}
+
+export interface TransferMobileMoneyInput {
+  name: string;
+  phone: string;
+  provider: string;
+  amountMinor: number;
+  reference: string;
+  reason?: string;
+}
+
+export interface PaystackTransferResult {
+  recipientCode: string;
+  transferCode: string;
+  reference: string;
+  status: string;
+}
+
+export async function transferPaystackMobileMoney(
+  input: TransferMobileMoneyInput
+): Promise<PaystackTransferResult> {
+  const secretKey = getPaystackSecretKey();
+  const accountNumber = normalizeGhanaMomoPhone(input.phone);
+  const bankCode = mapMomoProviderToTransferBankCode(input.provider);
+
+  const recipientRes = await fetch(`${PAYSTACK_BASE_URL}/transferrecipient`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      type: "mobile_money",
+      name: input.name || accountNumber,
+      account_number: accountNumber,
+      bank_code: bankCode,
+      currency: "GHS",
+    }),
+  });
+
+  const recipientPayload = (await recipientRes.json().catch(() => null)) as {
+    status?: boolean;
+    message?: string;
+    data?: { recipient_code?: string };
+  } | null;
+
+  if (
+    !recipientRes.ok ||
+    !recipientPayload?.status ||
+    !recipientPayload.data?.recipient_code
+  ) {
+    throw new Error(
+      recipientPayload?.message ||
+        `PAYSTACK_RECIPIENT_FAILED: HTTP ${recipientRes.status}`
+    );
+  }
+
+  const recipientCode = recipientPayload.data.recipient_code;
+
+  const transferRes = await fetch(`${PAYSTACK_BASE_URL}/transfer`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      source: "balance",
+      amount: Math.round(input.amountMinor),
+      recipient: recipientCode,
+      reference: input.reference,
+      reason: input.reason || "Gen Z Lotto Winning Payout",
+      currency: "GHS",
+    }),
+  });
+
+  const transferPayload = (await transferRes.json().catch(() => null)) as {
+    status?: boolean;
+    message?: string;
+    data?: {
+      transfer_code?: string;
+      reference?: string;
+      status?: string;
+    };
+  } | null;
+
+  if (!transferRes.ok || !transferPayload?.status || !transferPayload.data) {
+    throw new Error(
+      transferPayload?.message ||
+        `PAYSTACK_TRANSFER_FAILED: HTTP ${transferRes.status}`
+    );
+  }
+
+  return {
+    recipientCode,
+    transferCode: transferPayload.data.transfer_code || "",
+    reference: transferPayload.data.reference || input.reference,
+    status: transferPayload.data.status || "pending",
+  };
+}

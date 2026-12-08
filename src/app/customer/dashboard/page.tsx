@@ -3,17 +3,28 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 
+interface WinningNotice {
+  id: string;
+  bookingCode: string;
+  drawName: string;
+  wonAmountGhs: number;
+  winnerMessage: string | null;
+  payoutTransferred: boolean;
+}
+
 export default function CustomerDashboardPage() {
   const [balanceGhs, setBalanceGhs] = useState<string>('0.00');
   const [draws, setDraws] = useState<any[]>([]);
+  const [winningTickets, setWinningTickets] = useState<WinningNotice[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function loadData() {
       try {
-        const [walletRes, drawsRes] = await Promise.all([
+        const [walletRes, drawsRes, ticketsRes] = await Promise.all([
           fetch('/api/wallet', { cache: 'no-store' }).catch(() => null),
           fetch('/api/draws').catch(() => null),
+          fetch('/api/customer/tickets', { cache: 'no-store' }).catch(() => null),
         ]);
 
         if (walletRes && walletRes.ok) {
@@ -27,6 +38,15 @@ export default function CustomerDashboardPage() {
           const dData = await drawsRes.json();
           setDraws(Array.isArray(dData) ? dData : dData?.draws || []);
         }
+
+        if (ticketsRes && ticketsRes.ok) {
+          const tData = await ticketsRes.json();
+          if (tData?.success && Array.isArray(tData.tickets)) {
+            setWinningTickets(
+              tData.tickets.filter((t: any) => t.status === 'WON')
+            );
+          }
+        }
       } catch (err) {
         console.error(err);
       } finally {
@@ -36,8 +56,40 @@ export default function CustomerDashboardPage() {
     loadData();
   }, []);
 
+  const totalWonGhs = winningTickets.reduce(
+    (sum, t) => sum + Number(t.wonAmountGhs || 0),
+    0
+  );
+
   return (
     <div className="px-6 py-8 space-y-8">
+      {winningTickets.length > 0 && (
+        <div className="p-6 rounded-3xl bg-gradient-to-r from-emerald-950/90 via-emerald-900/50 to-amber-950/70 border border-emerald-400/60 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black uppercase tracking-widest">
+              🎉 Winner Notification
+            </div>
+            <h2 className="text-2xl font-black text-white">
+              CONGRATULATIONS! YOU WON GH₵ {totalWonGhs.toFixed(2)}!
+            </h2>
+            <p className="text-xs text-emerald-200/90">
+              {winningTickets[0].winnerMessage ||
+                `Winning ticket ${winningTickets[0].bookingCode} (${winningTickets[0].drawName}) — ${
+                  winningTickets[0].payoutTransferred
+                    ? 'Paid to your Mobile Money number!'
+                    : 'Your Mobile Money payout is being processed.'
+                }`}
+            </p>
+          </div>
+          <Link
+            href="/customer/tickets"
+            className="px-6 py-3 rounded-2xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition shrink-0"
+          >
+            View Winning Ticket →
+          </Link>
+        </div>
+      )}
+
       <div className="p-8 rounded-3xl bg-gradient-to-r from-surface-card via-[#221B10] to-surface-card border border-yellow-500/25 card-gold-glow flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-yellow-500/10 border border-yellow-500/30 text-xs font-bold text-yellow-400 mb-3 uppercase">

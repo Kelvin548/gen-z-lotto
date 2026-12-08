@@ -18,6 +18,12 @@ export interface FormattedTicketDTO {
   minWinGhs: number;
   status: string;
   adminConfirmed: boolean;
+  wonAmountGhs: number;
+  matchedNumbers: number[];
+  winnerNotified: boolean;
+  winnerMessage: string | null;
+  payoutTransferred: boolean;
+  payoutReference: string | null;
   createdAt: string;
   dateKey: string;
 }
@@ -37,19 +43,40 @@ export function parseLineJson(raw: unknown): Record<string, any> {
   return {};
 }
 
+function coerceNumbers(rawArr: unknown): number[] {
+  if (!Array.isArray(rawArr)) return [];
+  return rawArr
+    .map((n) => (typeof n === "number" ? n : Number(n)))
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 90);
+}
+
 export function formatDbTicket(ticket: any): FormattedTicketDTO {
   const firstLine = Array.isArray(ticket.lines) ? ticket.lines[0] : null;
   const lineData = parseLineJson(firstLine?.numbers);
 
   let numbers: number[] = [];
   if (Array.isArray(lineData.numbers)) {
-    numbers = lineData.numbers.filter((n: unknown) => typeof n === "number");
+    numbers = coerceNumbers(lineData.numbers);
   } else if (Array.isArray(lineData.primaryNumbers)) {
-    numbers = lineData.primaryNumbers.filter(
-      (n: unknown) => typeof n === "number"
-    );
+    numbers = coerceNumbers(lineData.primaryNumbers);
   } else if (Array.isArray(firstLine?.numbers)) {
-    numbers = firstLine.numbers.filter((n: unknown) => typeof n === "number");
+    numbers = coerceNumbers(firstLine.numbers);
+  }
+
+  const parsedBanker =
+    lineData.bankerNumber !== null &&
+    lineData.bankerNumber !== undefined &&
+    String(lineData.bankerNumber).trim() !== ""
+      ? Number(lineData.bankerNumber)
+      : null;
+
+  if (
+    numbers.length === 0 &&
+    parsedBanker !== null &&
+    !isNaN(parsedBanker) &&
+    parsedBanker >= 1
+  ) {
+    numbers = [parsedBanker];
   }
 
   const totalStakeMinor = Number(ticket.totalStakeMinor ?? 0);
@@ -58,10 +85,15 @@ export function formatDbTicket(ticket: any): FormattedTicketDTO {
     ? new Date(ticket.createdAt)
     : new Date();
 
+  const parsedMinWin = Number(lineData.minWin);
   const minWinGhs =
-    typeof lineData.minWin === "number" && lineData.minWin > 0
-      ? lineData.minWin
+    !isNaN(parsedMinWin) && parsedMinWin > 0
+      ? parsedMinWin
       : potentialPayoutMinor / 100;
+
+  const parsedStakePerLine = Number(lineData.stakePerLine);
+  const parsedLines = Number(lineData.lines);
+  const parsedWonAmount = Number(lineData.wonAmountGhs);
 
   return {
     id: ticket.id,
@@ -77,17 +109,30 @@ export function formatDbTicket(ticket: any): FormattedTicketDTO {
     gameType: lineData.gameType || "Standard",
     numbers,
     bankerNumber:
-      typeof lineData.bankerNumber === "number" ? lineData.bankerNumber : null,
-    lines: typeof lineData.lines === "number" ? lineData.lines : 1,
+      parsedBanker !== null && !isNaN(parsedBanker) ? parsedBanker : null,
+    lines: !isNaN(parsedLines) && parsedLines > 0 ? parsedLines : 1,
     stakePerLine:
-      typeof lineData.stakePerLine === "number"
-        ? lineData.stakePerLine
+      !isNaN(parsedStakePerLine) && parsedStakePerLine > 0
+        ? parsedStakePerLine
         : totalStakeMinor / 100,
     totalStakeMinor,
     totalStakeGhs: totalStakeMinor / 100,
     minWinGhs,
     status: ticket.status,
     adminConfirmed: Boolean(lineData.adminConfirmed),
+    wonAmountGhs:
+      !isNaN(parsedWonAmount) && parsedWonAmount > 0 ? parsedWonAmount : 0,
+    matchedNumbers: coerceNumbers(lineData.matchedNumbers),
+    winnerNotified: Boolean(lineData.winnerNotified),
+    winnerMessage:
+      typeof lineData.winnerMessage === "string"
+        ? lineData.winnerMessage
+        : null,
+    payoutTransferred: Boolean(lineData.payoutTransferred),
+    payoutReference:
+      typeof lineData.payoutReference === "string"
+        ? lineData.payoutReference
+        : null,
     createdAt: createdAtDate.toISOString(),
     dateKey: createdAtDate.toISOString().slice(0, 10),
   };

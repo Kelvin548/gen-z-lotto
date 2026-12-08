@@ -7,6 +7,7 @@ import {
   formatPadTwoDigits,
   formatWinningNumberRow,
 } from "@/lib/lottery/results-helper";
+import { ResultEvaluationService } from "@/services/result-evaluation.service";
 
 const UpdateResultSchema = z.object({
   drawName: z.string().min(2),
@@ -48,13 +49,14 @@ export async function PATCH(
     }
 
     const { drawName, date, winningNumbers, machineNumbers = [] } = parsed.data;
+    const formattedWinning = formatPadTwoDigits(winningNumbers);
     const updated = await prisma.winningNumber.update({
       where: { id },
       data: {
         numbers: {
           drawName,
           date,
-          winningNumbers: formatPadTwoDigits(winningNumbers),
+          winningNumbers: formattedWinning,
           machineNumbers: formatPadTwoDigits(machineNumbers, "--"),
           updatedBy: auth.user.phoneNumber,
         } as Prisma.InputJsonValue,
@@ -64,9 +66,16 @@ export async function PATCH(
       },
     });
 
+    const evaluation = await ResultEvaluationService.evaluateDrawResults({
+      drawName,
+      date,
+      winningNumbers: formattedWinning,
+    });
+
     return NextResponse.json({
       success: true,
       result: formatWinningNumberRow(updated),
+      evaluation,
     });
   } catch (error) {
     console.error("Failed to update result:", error);

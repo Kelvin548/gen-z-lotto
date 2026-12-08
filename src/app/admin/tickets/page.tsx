@@ -22,6 +22,12 @@ interface AdminTicketItem {
   minWinGhs: number;
   status: string;
   adminConfirmed: boolean;
+  wonAmountGhs: number;
+  matchedNumbers: number[];
+  winnerNotified: boolean;
+  winnerMessage: string | null;
+  payoutTransferred: boolean;
+  payoutReference: string | null;
   createdAt: string;
   dateKey: string;
 }
@@ -59,6 +65,14 @@ function getRelativeDayBadge(
   };
 }
 
+function toWhatsAppPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('0') && digits.length === 10) {
+    return `233${digits.slice(1)}`;
+  }
+  return digits;
+}
+
 const PAGE_SIZE = 10;
 
 export default function AdminAllTicketsPage() {
@@ -69,11 +83,16 @@ export default function AdminAllTicketsPage() {
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
-  const [rangeTab, setRangeTab] = useState<'today' | 'yesterday' | 'all'>('all');
+  const [rangeTab, setRangeTab] = useState<'today' | 'yesterday' | 'all' | 'winners'>('all');
   const [hideOlderHistory, setHideOlderHistory] = useState(true);
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
+  const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [actionBanner, setActionBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const loadTickets = useCallback(async () => {
     try {
@@ -81,7 +100,7 @@ export default function AdminAllTicketsPage() {
       if (dateFilter) {
         params.set('date', dateFilter);
       } else {
-        params.set('range', rangeTab);
+        params.set('range', rangeTab === 'winners' ? 'all' : rangeTab);
       }
 
       const res = await fetch(`/api/admin/tickets?${params.toString()}`, {
@@ -115,6 +134,7 @@ export default function AdminAllTicketsPage() {
   }, [loadTickets]);
 
   const handleConfirmTransaction = async (ticketId: string, bookingCode: string) => {
+    setBusyTicketId(ticketId);
     try {
       const res = await fetch(`/api/admin/tickets/${ticketId}`, {
         method: 'PATCH',
@@ -123,15 +143,119 @@ export default function AdminAllTicketsPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        alert(data?.errors?.[0] || 'Failed to confirm ticket.');
+        setActionBanner({
+          type: 'error',
+          text: data?.errors?.[0] || 'Failed to confirm ticket.',
+        });
         return;
       }
       setTickets((prev) =>
         prev.map((t) => (t.id === ticketId ? { ...t, adminConfirmed: true } : t))
       );
-      alert(`Ticket ${bookingCode} marked as staked/confirmed!`);
+      setActionBanner({
+        type: 'success',
+        text: `Ticket ${bookingCode} marked as staked/confirmed!`,
+      });
     } catch {
-      alert('Network error confirming ticket.');
+      setActionBanner({ type: 'error', text: 'Network error confirming ticket.' });
+    } finally {
+      setBusyTicketId(null);
+    }
+  };
+
+  const handleNotifyWinner = async (ticket: AdminTicketItem) => {
+    setBusyTicketId(ticket.id);
+    try {
+      const res = await fetch(`/api/admin/tickets/${ticket.id}/notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setActionBanner({
+          type: 'error',
+          text: data?.errors?.[0] || 'Failed to notify winning player.',
+        });
+        return;
+      }
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === ticket.id
+            ? {
+                ...t,
+                winnerNotified: true,
+                winnerMessage: data.winnerMessage || t.winnerMessage,
+              }
+            : t
+        )
+      );
+      setActionBanner({
+        type: 'success',
+        text: `Winner notification sent for ${ticket.bookingCode} (${ticket.momoPhone || ticket.customerPhone})! Player sees it in their account immediately.`,
+      });
+    } catch {
+      setActionBanner({ type: 'error', text: 'Network error sending winner notification.' });
+    } finally {
+      setBusyTicketId(null);
+    }
+  };
+
+  const handlePayWinner = async (
+    ticket: AdminTicketItem,
+    mode: 'paystack' | 'manual'
+  ) => {
+    const recipientPhone = ticket.momoPhone || ticket.customerPhone;
+    const providerLabel = (ticket.momoProvider || 'MTN').toUpperCase();
+    const confirmText =
+      mode === 'paystack'
+        ? `Transfer GH₵ ${ticket.wonAmountGhs.toFixed(2)} via Paystack MoMo to ${recipientPhone} (${providerLabel}) for ${ticket.bookingCode}?`
+        : `Mark GH₵ ${ticket.wonAmountGhs.toFixed(2)} as manually transferred via MoMo to ${recipientPhone} (${providerLabel}) for ${ticket.bookingCode}?`;
+
+    if (!confirm(confirmText)) return;
+
+    setBusyTicketId(ticket.id);
+    try {
+      const res = await fetch(`/api/admin/tickets/${ticket.id}/payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode,
+          momoPhone: recipientPhone,
+          momoProvider: ticket.momoProvider || 'MTN',
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setActionBanner({
+          type: 'error',
+          text: data?.errors?.[0] || 'Failed to process MoMo payout.',
+        });
+        return;
+      }
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === ticket.id
+            ? {
+                ...t,
+                payoutTransferred: true,
+                payoutReference: data.payoutReference,
+                winnerNotified: true,
+                winnerMessage: data.winnerMessage || t.winnerMessage,
+              }
+            : t
+        )
+      );
+      setActionBanner({
+        type: 'success',
+        text: `Payout of GH₵ ${Number(data.amountGhs || ticket.wonAmountGhs).toFixed(
+          2
+        )} to ${data.momoPhone} (${data.payoutReference}) recorded & player notified!`,
+      });
+    } catch {
+      setActionBanner({ type: 'error', text: 'Network error processing payout.' });
+    } finally {
+      setBusyTicketId(null);
     }
   };
 
@@ -145,18 +269,30 @@ export default function AdminAllTicketsPage() {
       if (res.ok) {
         setTickets((prev) => prev.filter((t) => t.id !== ticketId));
       } else {
-        alert('Failed to delete ticket.');
+        setActionBanner({ type: 'error', text: 'Failed to delete ticket.' });
       }
     } catch {
-      alert('Network error deleting ticket.');
+      setActionBanner({ type: 'error', text: 'Network error deleting ticket.' });
     }
   };
+
+  const wonTickets = useMemo(() => tickets.filter((t) => t.status === 'WON'), [tickets]);
+  const pendingPayoutCount = useMemo(
+    () => wonTickets.filter((t) => !t.payoutTransferred).length,
+    [wonTickets]
+  );
+  const totalWonGhs = useMemo(
+    () => wonTickets.reduce((sum, t) => sum + Number(t.wonAmountGhs || 0), 0),
+    [wonTickets]
+  );
 
   const filteredTickets = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return tickets.filter((t) => {
+      if (rangeTab === 'winners' && t.status !== 'WON') {
+        return false;
+      }
       if (hideOlderHistory && rangeTab === 'all' && !dateFilter && !q) {
-        // When hiding older history, show Today + Yesterday first
         if (t.dateKey < yesterdayKey) return false;
       }
       if (!q) return true;
@@ -235,23 +371,72 @@ export default function AdminAllTicketsPage() {
         </div>
       </div>
 
+      {wonTickets.length > 0 && (
+        <div className="relative z-10 rounded-3xl bg-gradient-to-r from-emerald-950/90 via-emerald-900/40 to-amber-950/60 border border-emerald-400/50 p-4 sm:p-5 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+              🏆 Winning Tickets Detected
+            </div>
+            <h3 className="text-base sm:text-lg font-black text-white">
+              {wonTickets.length} Winner(s) • Total Payout GH₵ {totalWonGhs.toFixed(2)}
+            </h3>
+            <p className="text-xs text-emerald-200/80">
+              {pendingPayoutCount > 0
+                ? `${pendingPayoutCount} winning ticket(s) waiting for notification / MoMo transfer.`
+                : 'All detected winning tickets have been paid out.'}
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              setRangeTab('winners');
+              setDateFilter('');
+              setVisibleLimit(PAGE_SIZE);
+            }}
+            className="px-5 py-2.5 rounded-xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition cursor-pointer shrink-0"
+          >
+            View Winners ({wonTickets.length}) →
+          </button>
+        </div>
+      )}
+
+      {actionBanner && (
+        <div
+          className={`relative z-10 rounded-2xl px-4 py-3 text-xs font-bold border flex items-center justify-between gap-3 ${
+            actionBanner.type === 'success'
+              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+              : 'bg-red-500/15 border-red-500/40 text-red-300'
+          }`}
+        >
+          <span>{actionBanner.text}</span>
+          <button
+            onClick={() => setActionBanner(null)}
+            className="text-zinc-300 hover:text-white cursor-pointer font-black"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 relative z-10">
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'all', label: 'Recent & History' },
             { id: 'today', label: `Today (${todayKey})` },
             { id: 'yesterday', label: `Yesterday (${yesterdayKey})` },
+            { id: 'winners', label: `🏆 Winners (${wonTickets.length})` },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => {
-                setRangeTab(tab.id as 'today' | 'yesterday' | 'all');
+                setRangeTab(tab.id as 'today' | 'yesterday' | 'all' | 'winners');
                 setDateFilter('');
                 setVisibleLimit(PAGE_SIZE);
               }}
               className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
                 rangeTab === tab.id && !dateFilter
-                  ? 'bg-amber-400 text-black'
+                  ? tab.id === 'winners'
+                    ? 'bg-emerald-400 text-black'
+                    : 'bg-amber-400 text-black'
                   : 'bg-zinc-950 border border-zinc-800 text-zinc-300 hover:border-amber-500/40'
               }`}
             >
@@ -293,7 +478,7 @@ export default function AdminAllTicketsPage() {
         </div>
       ) : (
         <div className="bg-zinc-950/90 backdrop-blur-xl border border-yellow-500/30 rounded-3xl p-4 sm:p-6 shadow-2xl overflow-x-auto relative z-10 space-y-4">
-          <table className="w-full text-left border-collapse text-xs min-w-[1000px]">
+          <table className="w-full text-left border-collapse text-xs min-w-[1120px]">
             <thead>
               <tr className="border-b border-zinc-900 text-yellow-400 font-extrabold uppercase tracking-wider">
                 <th className="py-3 px-3">Booking Code &amp; Date</th>
@@ -310,8 +495,25 @@ export default function AdminAllTicketsPage() {
             <tbody className="divide-y divide-zinc-900">
               {displayedTickets.map((t) => {
                 const dayBadge = getRelativeDayBadge(t.dateKey, todayKey, yesterdayKey);
+                const isWinner = t.status === 'WON';
+                const isBusy = busyTicketId === t.id;
+                const waTargetPhone = toWhatsAppPhone(t.momoPhone || t.customerPhone);
+                const waText = encodeURIComponent(
+                  t.winnerMessage ||
+                    `Congratulations! Your Gen Z Lotto ticket ${t.bookingCode} (${t.drawName}) WON GH₵ ${t.wonAmountGhs.toFixed(
+                      2
+                    )}!`
+                );
+
                 return (
-                  <tr key={t.id} className="hover:bg-zinc-900/40 transition">
+                  <tr
+                    key={t.id}
+                    className={`transition ${
+                      isWinner
+                        ? 'bg-emerald-950/25 hover:bg-emerald-950/40'
+                        : 'hover:bg-zinc-900/40'
+                    }`}
+                  >
                     <td className="py-3.5 px-3">
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-black text-yellow-400 text-xs sm:text-sm">
@@ -344,55 +546,163 @@ export default function AdminAllTicketsPage() {
                     </td>
                     <td className="py-3.5 px-3">
                       <div className="flex flex-wrap gap-1">
-                        {t.numbers.map((n, i) => (
-                          <span
-                            key={i}
-                            className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 font-mono font-black"
-                          >
-                            {n < 10 ? `0${n}` : n}
-                          </span>
-                        ))}
+                        {t.numbers.map((n, i) => {
+                          const isMatched =
+                            Array.isArray(t.matchedNumbers) &&
+                            t.matchedNumbers.includes(n);
+                          return (
+                            <span
+                              key={i}
+                              className={`px-2 py-1 rounded-lg font-mono font-black border ${
+                                isMatched
+                                  ? 'bg-emerald-400/25 border-emerald-400 text-emerald-300 shadow'
+                                  : 'bg-amber-400/15 border-amber-400/40 text-amber-300'
+                              }`}
+                            >
+                              {n < 10 ? `0${n}` : n}
+                            </span>
+                          );
+                        })}
                       </div>
+                      {Array.isArray(t.matchedNumbers) && t.matchedNumbers.length > 0 && (
+                        <div className="text-[10px] text-emerald-400 font-bold mt-1">
+                          Matched: {t.matchedNumbers.map((n) => (n < 10 ? `0${n}` : n)).join(', ')}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 px-3 font-black text-white">
                       GH₵ {t.totalStakeGhs.toFixed(2)}
                     </td>
-                    <td className="py-3.5 px-3 font-black text-emerald-400">
-                      GH₵ {t.minWinGhs.toFixed(2)}
+                    <td className="py-3.5 px-3 font-black">
+                      {isWinner ? (
+                        <div>
+                          <div className="text-emerald-300 text-sm">
+                            WON GH₵ {t.wonAmountGhs.toFixed(2)}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 font-normal">
+                            Min Win: GH₵ {t.minWinGhs.toFixed(2)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-emerald-400">
+                          GH₵ {t.minWinGhs.toFixed(2)}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3.5 px-3">
-                      <span
-                        className={`px-2.5 py-1 rounded-full font-bold text-[10px] border ${
-                          t.adminConfirmed
-                            ? 'bg-green-500/10 text-green-400 border-green-500/30'
-                            : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                        }`}
-                      >
-                        {t.adminConfirmed ? 'Staked ✓' : 'Paid — Stake Now'}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {!t.adminConfirmed ? (
-                          <button
-                            onClick={() => handleConfirmTransaction(t.id, t.bookingCode)}
-                            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-[11px] uppercase tracking-wider hover:opacity-90 transition shadow cursor-pointer"
+                      <div className="flex flex-col gap-1 items-start">
+                        {isWinner ? (
+                          <span className="px-2.5 py-1 rounded-full font-black text-[10px] border bg-emerald-500/20 text-emerald-300 border-emerald-400/50">
+                            🏆 WINNER
+                          </span>
+                        ) : t.status === 'LOST' ? (
+                          <span className="px-2.5 py-1 rounded-full font-bold text-[10px] border bg-zinc-800 text-zinc-400 border-zinc-700">
+                            Not Won
+                          </span>
+                        ) : null}
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-bold text-[10px] border ${
+                            t.adminConfirmed
+                              ? 'bg-green-500/10 text-green-400 border-green-500/30'
+                              : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                          }`}
+                        >
+                          {t.adminConfirmed ? 'Staked ✓' : 'Paid — Stake Now'}
+                        </span>
+                        {isWinner && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              t.payoutTransferred
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : t.winnerNotified
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                                : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                            }`}
                           >
-                            Mark Staked ✓
-                          </button>
-                        ) : (
-                          <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-xl">
-                            Staked ✓
+                            {t.payoutTransferred
+                              ? 'MoMo Paid ✓'
+                              : t.winnerNotified
+                              ? 'Notified ✓ • Pay Pending'
+                              : 'Action Needed'}
                           </span>
                         )}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 text-right">
+                      <div className="flex flex-col items-end gap-1.5">
+                        <div className="flex items-center justify-end gap-2">
+                          {!t.adminConfirmed ? (
+                            <button
+                              disabled={isBusy}
+                              onClick={() => handleConfirmTransaction(t.id, t.bookingCode)}
+                              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-[11px] uppercase tracking-wider hover:opacity-90 disabled:opacity-50 transition shadow cursor-pointer"
+                            >
+                              Mark Staked ✓
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-xl">
+                              Staked ✓
+                            </span>
+                          )}
 
-                        <button
-                          onClick={() => handleDeleteTicket(t.id, t.bookingCode)}
-                          title="Delete Ticket"
-                          className="p-1.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 transition cursor-pointer"
-                        >
-                          🗑️
-                        </button>
+                          <button
+                            onClick={() => handleDeleteTicket(t.id, t.bookingCode)}
+                            title="Delete Ticket"
+                            className="p-1.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 transition cursor-pointer"
+                          >
+                            🗑️
+                          </button>
+                        </div>
+
+                        {isWinner && (
+                          <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                            {!t.winnerNotified ? (
+                              <button
+                                disabled={isBusy}
+                                onClick={() => handleNotifyWinner(t)}
+                                className="px-2.5 py-1 rounded-lg bg-sky-500 text-black font-black text-[10px] uppercase hover:bg-sky-400 disabled:opacity-50 cursor-pointer"
+                              >
+                                🔔 Notify Winner
+                              </button>
+                            ) : (
+                              <span className="px-2 py-1 rounded-lg bg-sky-500/10 border border-sky-500/30 text-sky-300 text-[10px] font-bold">
+                                Notified ✓
+                              </span>
+                            )}
+
+                            <a
+                              href={`https://wa.me/${waTargetPhone}?text=${waText}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded-lg bg-green-500/15 border border-green-500/40 text-green-300 text-[10px] font-bold hover:bg-green-500/25"
+                            >
+                              WhatsApp
+                            </a>
+
+                            {!t.payoutTransferred ? (
+                              <>
+                                <button
+                                  disabled={isBusy}
+                                  onClick={() => handlePayWinner(t, 'paystack')}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-400 text-black font-black text-[10px] uppercase hover:bg-emerald-300 disabled:opacity-50 cursor-pointer"
+                                >
+                                  💸 Send MoMo
+                                </button>
+                                <button
+                                  disabled={isBusy}
+                                  onClick={() => handlePayWinner(t, 'manual')}
+                                  className="px-2 py-1 rounded-lg bg-zinc-800 border border-emerald-500/40 text-emerald-300 font-bold text-[10px] hover:bg-zinc-700 disabled:opacity-50 cursor-pointer"
+                                >
+                                  ✓ Mark Paid
+                                </button>
+                              </>
+                            ) : (
+                              <span className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold">
+                                Paid ({t.payoutReference || 'MoMo'})
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </td>
                   </tr>
