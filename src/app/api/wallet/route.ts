@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { WalletStatus } from "@prisma/client";
+import { TicketStatus, WalletStatus } from "@prisma/client";
 import { requireAuth } from "@/lib/auth/rbac";
 import { prisma } from "@/lib/db/prisma";
+import { formatDbTicket } from "@/lib/tickets/format-ticket";
 
 export async function GET() {
   try {
@@ -33,7 +34,7 @@ export async function GET() {
       },
     });
 
-    const [recentDeposits, recentTransactions] = await Promise.all([
+    const [recentDeposits, recentTransactions, winningTickets] = await Promise.all([
       prisma.deposit.findMany({
         where: { userId },
         orderBy: { createdAt: "desc" },
@@ -68,7 +69,29 @@ export async function GET() {
           createdAt: true,
         },
       }),
+      prisma.ticket.findMany({
+        where: { userId, status: TicketStatus.WON },
+        include: {
+          lines: true,
+          draw: { select: { drawNumber: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
     ]);
+
+    const winningNotifications = winningTickets.map((t) => {
+      const f = formatDbTicket(t);
+      return {
+        ticketId: f.id,
+        bookingCode: f.bookingCode,
+        drawName: f.drawName,
+        wonAmountGhs: f.wonAmountGhs,
+        payoutTransferred: f.payoutTransferred,
+        winnerMessage: f.winnerMessage,
+        createdAt: f.createdAt,
+      };
+    });
 
     return NextResponse.json({
       success: true,
@@ -102,6 +125,7 @@ export async function GET() {
         metadata: tx.metadata ?? null,
         createdAt: tx.createdAt.toISOString(),
       })),
+      winningNotifications,
     });
   } catch (error) {
     console.error("Error fetching wallet:", error);

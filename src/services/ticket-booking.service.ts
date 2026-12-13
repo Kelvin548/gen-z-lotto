@@ -39,7 +39,7 @@ function getSelectionBounds(gameType: string): {
   multiplier: number;
 } {
   const normalized = gameType.toLowerCase();
-  if (normalized.includes("direct 1")) return { minSelection: 1, maxSelection: 1, multiplier: 10 };
+  if (normalized.includes("direct 1")) return { minSelection: 1, maxSelection: 1, multiplier: 44 };
   if (normalized.includes("direct 2")) return { minSelection: 2, maxSelection: 2, multiplier: 220 };
   if (normalized.includes("direct 3")) return { minSelection: 3, maxSelection: 3, multiplier: 1800 };
   if (normalized.includes("direct 4")) return { minSelection: 4, maxSelection: 4, multiplier: 4500 };

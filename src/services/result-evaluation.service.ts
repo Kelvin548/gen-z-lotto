@@ -27,14 +27,17 @@ export function evaluateTicketAgainstWinningNumbers(params: {
   winningNumbers: number[];
 }): TicketEvaluationOutcome {
   const winningSet = new Set(params.winningNumbers.map((n) => Number(n)));
-  const selected =
+  const rawSelected =
     params.numbers.length > 0
       ? params.numbers
       : params.bankerNumber
       ? [params.bankerNumber]
       : [];
+  const selected = Array.from(
+    new Set(rawSelected.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 90))
+  );
 
-  const matchedNumbers = selected.filter((n) => winningSet.has(Number(n)));
+  const matchedNumbers = selected.filter((n) => winningSet.has(n));
   const matchCount = matchedNumbers.length;
   const gt = params.gameType.trim().toLowerCase();
   const stake = Number(params.stakePerLine) || 0;
@@ -51,12 +54,17 @@ export function evaluateTicketAgainstWinningNumbers(params: {
   }
 
   if (gt === "direct 1") {
-    const hit = selected.length >= 1 && matchCount >= 1;
+    const firstWinning = Number(params.winningNumbers[0]);
+    const selectedFirst = selected.length === 1 ? selected[0] : undefined;
+    const hit =
+      selectedFirst !== undefined &&
+      Number.isInteger(firstWinning) &&
+      selectedFirst === firstWinning;
     return {
       isWinner: hit,
-      matchedNumbers,
+      matchedNumbers: hit ? [selectedFirst] : [],
       winningCombinations: hit ? 1 : 0,
-      payoutGhs: hit ? Number((stake * 10).toFixed(2)) : 0,
+      payoutGhs: hit ? Number((stake * 44).toFixed(2)) : 0,
     };
   }
 
@@ -139,6 +147,7 @@ export interface EvaluatedWinnerSummary {
   numbers: number[];
   matchedNumbers: number[];
   wonAmountGhs: number;
+  payoutTransferred: boolean;
 }
 
 export class ResultEvaluationService {
@@ -165,6 +174,9 @@ export class ResultEvaluationService {
 
     const candidateTickets = await prisma.ticket.findMany({
       where: {
+        status: {
+          notIn: [TicketStatus.CANCELLED, TicketStatus.REFUNDED],
+        },
         OR: [
           { createdAt: { gte: start, lte: end } },
           { draw: { drawNumber: { startsWith: `${params.date}-` } } },
@@ -242,6 +254,7 @@ export class ResultEvaluationService {
           numbers: formatted.numbers,
           matchedNumbers: outcome.matchedNumbers,
           wonAmountGhs: outcome.payoutGhs,
+          payoutTransferred: formatted.payoutTransferred,
         });
 
         await prisma.auditLog.create({

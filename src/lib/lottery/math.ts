@@ -3,13 +3,13 @@ export interface GameMultiplierConfig {
 }
 
 export const GAME_MULTIPLIERS: GameMultiplierConfig = {
-  DIRECT_1: 40,
-  DIRECT_2: 240,
-  DIRECT_3: 2100,
-  DIRECT_4: 6000,
-  DIRECT_5: 44000,
-  PERM_2: 240,
-  PERM_3: 2100,
+  DIRECT_1: 44,
+  DIRECT_2: 220,
+  DIRECT_3: 1800,
+  DIRECT_4: 4500,
+  DIRECT_5: 38000,
+  PERM_2: 220,
+  PERM_3: 1800,
 };
 
 /**
@@ -59,10 +59,10 @@ export function calculateGeneratedLines(gameType: string, selectedNumbers: numbe
     case 'DIRECT_5':
       return n === 5 ? [selectedNumbers] : [];
     case 'PERM_2':
-      if (n < 3) return [];
+      if (n < 2) return [];
       return generateCombinations(selectedNumbers, 2);
     case 'PERM_3':
-      if (n < 4) return [];
+      if (n < 3) return [];
       return generateCombinations(selectedNumbers, 3);
     case 'BANKER':
       if (n !== 1) return [];

@@ -186,7 +186,7 @@ export default function PlayArenaPage() {
     if (totalLines <= 0) return { minWin: 0, maxWin: 0 };
 
     let baseMultiplier = 220;
-    if (selectedGameType === 'Direct 1') baseMultiplier = 10;
+    if (selectedGameType === 'Direct 1') baseMultiplier = 44;
     if (selectedGameType === 'Direct 2') baseMultiplier = 220;
     if (selectedGameType === 'Direct 3') baseMultiplier = 1800;
     if (selectedGameType === 'Direct 4') baseMultiplier = 4500;
@@ -195,7 +195,14 @@ export default function PlayArenaPage() {
     if (selectedGameType === 'Perm 3') baseMultiplier = 1800;
 
     const minWin = stakePerLine * baseMultiplier;
-    const maxWin = selectedGameType.startsWith('Perm') ? totalLines * stakePerLine * baseMultiplier : minWin;
+    const maxWin = selectedGameType.startsWith('Perm')
+      ? calculateCombinations(
+          Math.min(selectedNumbers.length, 5),
+          getRequiredSelectionSize(selectedGameType)
+        ) *
+        stakePerLine *
+        baseMultiplier
+      : minWin;
     return { minWin, maxWin };
   };
 

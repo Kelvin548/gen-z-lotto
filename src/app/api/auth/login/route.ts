@@ -25,43 +25,83 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid credentials provided.' }, { status: 400 });
     }
 
-    const rawPhone = result.data.phoneNumber || result.data.phone || '';
+    const rawPhone = (result.data.phoneNumber || result.data.phone || '').trim();
     const normalizedPhone = normalizePhoneNumber(rawPhone);
 
-    const user = await prisma.user.findUnique({
-      where: { phoneNumber: normalizedPhone },
+    let user = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { phoneNumber: normalizedPhone },
+          { phoneNumber: rawPhone },
+        ],
+      },
     });
 
-    if (!user) {
+    const adminUser = await prisma.adminUser.findFirst({
+      where: {
+        OR: [
+          { phoneNumber: normalizedPhone },
+          { phoneNumber: rawPhone },
+        ],
+        isActive: true,
+      },
+    });
+
+    if (!user && !adminUser) {
       return NextResponse.json({ error: 'Invalid phone number or password.' }, { status: 401 });
     }
 
-    if (user.lockedUntil && new Date() < user.lockedUntil) {
+    if (user && user.lockedUntil && new Date() < user.lockedUntil) {
       const minutesRemaining = Math.ceil((user.lockedUntil.getTime() - Date.now()) / (60 * 1000));
       return NextResponse.json({
         error: `Account temporarily locked due to failed attempts. Try again in ${minutesRemaining} minutes.`
       }, { status: 423 });
     }
 
-    const isPasswordValid = await verifyPassword(result.data.password, user.passwordHash);
+    const userPasswordValid = user
+      ? await verifyPassword(result.data.password, user.passwordHash)
+      : false;
+    const adminPasswordValid = adminUser
+      ? await verifyPassword(result.data.password, adminUser.passwordHash)
+      : false;
 
-    if (!isPasswordValid) {
-      const newFailedCount = user.failedLoginAttempts + 1;
-      let lockedUntil: Date | null = null;
+    if (!userPasswordValid && !adminPasswordValid) {
+      if (user) {
+        const newFailedCount = user.failedLoginAttempts + 1;
+        let lockedUntil: Date | null = null;
 
-      if (newFailedCount >= MAX_FAILED_ATTEMPTS) {
-        lockedUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000);
+        if (newFailedCount >= MAX_FAILED_ATTEMPTS) {
+          lockedUntil = new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000);
+        }
+
+        await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            failedLoginAttempts: newFailedCount,
+            lockedUntil,
+            status: lockedUntil ? 'LOCKED' : user.status,
+          },
+        });
       }
 
-      await prisma.user.update({
-        where: { id: user.id },
+      return NextResponse.json({ error: 'Invalid phone number or password.' }, { status: 401 });
+    }
+
+    if (!user && adminUser && adminPasswordValid) {
+      const now = new Date();
+      user = await prisma.user.create({
         data: {
-          failedLoginAttempts: newFailedCount,
-          lockedUntil,
-          status: lockedUntil ? 'LOCKED' : user.status,
+          phoneNumber: normalizedPhone,
+          passwordHash: adminUser.passwordHash,
+          isPhoneVerified: true,
+          status: 'ACTIVE',
+          termsAcceptedAt: now,
+          privacyAcceptedAt: now,
         },
       });
+    }
 
+    if (!user) {
       return NextResponse.json({ error: 'Invalid phone number or password.' }, { status: 401 });
     }
 
@@ -82,16 +122,6 @@ export async function POST(req: Request) {
         lockedUntil: null,
         isPhoneVerified: true,
         status: nextStatus,
-      },
-    });
-
-    const adminUser = await prisma.adminUser.findFirst({
-      where: {
-        OR: [
-          { phoneNumber: user.phoneNumber },
-          { phoneNumber: normalizedPhone },
-        ],
-        isActive: true,
       },
     });
 

@@ -31,6 +31,7 @@ interface WinnerMatchItem {
   numbers: number[];
   matchedNumbers: number[];
   wonAmountGhs: number;
+  payoutTransferred?: boolean;
 }
 
 interface EvaluationBannerData {
@@ -52,6 +53,8 @@ export default function AdminResultsPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [payingTicketId, setPayingTicketId] = useState<string | null>(null);
+  const [payingAll, setPayingAll] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [evaluationBanner, setEvaluationBanner] = useState<EvaluationBannerData | null>(null);
 
@@ -178,6 +181,91 @@ export default function AdminResultsPage() {
     }
   };
 
+  const handlePayToWallet = async (winner: WinnerMatchItem) => {
+    if (
+      !confirm(
+        `Credit GH₵ ${Number(winner.wonAmountGhs).toFixed(2)} directly to ${
+          winner.momoPhone || winner.customerPhone
+        }'s system Wallet?`
+      )
+    ) {
+      return;
+    }
+
+    setPayingTicketId(winner.ticketId);
+    try {
+      const res = await fetch(`/api/admin/tickets/${winner.ticketId}/payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'wallet' }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        alert(data?.errors?.[0] || 'Failed to credit winner wallet.');
+        return;
+      }
+
+      setEvaluationBanner((prev) =>
+        prev
+          ? {
+              ...prev,
+              winners: prev.winners.map((w) =>
+                w.ticketId === winner.ticketId
+                  ? { ...w, payoutTransferred: true }
+                  : w
+              ),
+            }
+          : prev
+      );
+    } catch {
+      alert('Network error crediting winner wallet.');
+    } finally {
+      setPayingTicketId(null);
+    }
+  };
+
+  const handlePayAllToWallet = async () => {
+    if (!evaluationBanner) return;
+    const unpaid = evaluationBanner.winners.filter((w) => !w.payoutTransferred);
+    if (unpaid.length === 0) return;
+
+    if (
+      !confirm(
+        `Credit ${unpaid.length} unpaid winner(s) directly to their system Wallets?`
+      )
+    ) {
+      return;
+    }
+
+    setPayingAll(true);
+    try {
+      for (const winner of unpaid) {
+        const res = await fetch(`/api/admin/tickets/${winner.ticketId}/payout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'wallet' }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
+          setEvaluationBanner((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  winners: prev.winners.map((w) =>
+                    w.ticketId === winner.ticketId
+                      ? { ...w, payoutTransferred: true }
+                      : w
+                  ),
+                }
+              : prev
+          );
+        }
+      }
+    } finally {
+      setPayingAll(false);
+    }
+  };
+
   const handleEdit = (res: PublishedResultItem) => {
     setEditingId(res.id);
     setSelectedDraw(res.drawName);
@@ -262,12 +350,24 @@ export default function AdminResultsPage() {
                 {evaluationBanner.totalEvaluated} ticket(s)
               </h3>
             </div>
-            <Link
-              href="/admin/tickets"
-              className="px-4 py-2 rounded-xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition"
-            >
-              Open All Tickets &amp; Pay Winners →
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              {evaluationBanner.winners.some((w) => !w.payoutTransferred) && (
+                <button
+                  type="button"
+                  onClick={handlePayAllToWallet}
+                  disabled={payingAll}
+                  className="px-4 py-2 rounded-xl bg-yellow-400 text-black font-black text-xs uppercase tracking-wider hover:bg-yellow-300 transition disabled:opacity-50"
+                >
+                  {payingAll ? 'Paying All...' : '💰 Pay All to Wallet'}
+                </button>
+              )}
+              <Link
+                href="/admin/tickets"
+                className="px-4 py-2 rounded-xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition"
+              >
+                Open All Tickets &amp; Pay Winners →
+              </Link>
+            </div>
           </div>
 
           {evaluationBanner.winnersCount > 0 ? (
@@ -291,13 +391,27 @@ export default function AdminResultsPage() {
                       </span>
                       <span className="text-zinc-400 ml-2">({w.gameType})</span>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-emerald-300 font-bold">
                         Matched: {w.matchedNumbers.map((n) => (n < 10 ? `0${n}` : n)).join(', ')}
                       </span>
                       <span className="px-2.5 py-1 rounded-lg bg-emerald-400 text-black font-black">
                         WON GH₵ {Number(w.wonAmountGhs).toFixed(2)}
                       </span>
+                      {w.payoutTransferred ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-black">
+                          ✓ Paid to Wallet
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handlePayToWallet(w)}
+                          disabled={payingTicketId === w.ticketId || payingAll}
+                          className="px-2.5 py-1 rounded-lg bg-yellow-400 text-black font-black hover:bg-yellow-300 transition disabled:opacity-50"
+                        >
+                          {payingTicketId === w.ticketId ? 'Paying...' : '💰 Pay to Wallet'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

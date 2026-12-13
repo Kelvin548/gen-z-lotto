@@ -89,6 +89,22 @@ describe("Ticket formatting & result evaluation", () => {
       }).isWinner
     ).toBe(false);
 
+    // Direct 1 wins GH₵44 per GH₵1 ONLY when matching the FIRST winning number
+    expect(
+      evaluateTicketAgainstWinningNumbers({
+        gameType: "Direct 1",
+        numbers: [7],
+        stakePerLine: 5,
+        winningNumbers,
+      })
+    ).toEqual({
+      isWinner: true,
+      matchedNumbers: [7],
+      winningCombinations: 1,
+      payoutGhs: 220,
+    });
+
+    // Direct 1 does NOT win when matching a non-first winning number
     expect(
       evaluateTicketAgainstWinningNumbers({
         gameType: "Direct 1",
@@ -97,10 +113,53 @@ describe("Ticket formatting & result evaluation", () => {
         winningNumbers,
       })
     ).toEqual({
+      isWinner: false,
+      matchedNumbers: [],
+      winningCombinations: 0,
+      payoutGhs: 0,
+    });
+
+    // Direct 3, Direct 4, Direct 5 official payouts (GH₵1 stake)
+    expect(
+      evaluateTicketAgainstWinningNumbers({
+        gameType: "Direct 3",
+        numbers: [7, 25, 71],
+        stakePerLine: 1,
+        winningNumbers,
+      })
+    ).toEqual({
       isWinner: true,
-      matchedNumbers: [44],
+      matchedNumbers: [7, 25, 71],
       winningCombinations: 1,
-      payoutGhs: 50,
+      payoutGhs: 1800,
+    });
+
+    expect(
+      evaluateTicketAgainstWinningNumbers({
+        gameType: "Direct 4",
+        numbers: [7, 8, 25, 44],
+        stakePerLine: 1,
+        winningNumbers,
+      })
+    ).toEqual({
+      isWinner: true,
+      matchedNumbers: [7, 8, 25, 44],
+      winningCombinations: 1,
+      payoutGhs: 4500,
+    });
+
+    expect(
+      evaluateTicketAgainstWinningNumbers({
+        gameType: "Direct 5",
+        numbers: [7, 8, 25, 44, 71],
+        stakePerLine: 1,
+        winningNumbers,
+      })
+    ).toEqual({
+      isWinner: true,
+      matchedNumbers: [7, 8, 25, 44, 71],
+      winningCombinations: 1,
+      payoutGhs: 38000,
     });
 
     expect(
@@ -118,7 +177,7 @@ describe("Ticket formatting & result evaluation", () => {
       payoutGhs: 880,
     });
 
-    // Perm 2 with 3 winning numbers matched -> 3C2 = 3 winning combinations
+    // Perm 2: 2->220, 3->660, 4->1320, 5->2200 (for GH₵1 stake)
     expect(
       evaluateTicketAgainstWinningNumbers({
         gameType: "Perm 2",
@@ -135,6 +194,21 @@ describe("Ticket formatting & result evaluation", () => {
 
     expect(
       evaluateTicketAgainstWinningNumbers({
+        gameType: "Perm 2",
+        numbers: [7, 8, 25, 44, 71],
+        stakePerLine: 1,
+        winningNumbers,
+      })
+    ).toEqual({
+      isWinner: true,
+      matchedNumbers: [7, 8, 25, 44, 71],
+      winningCombinations: 10,
+      payoutGhs: 2200,
+    });
+
+    // Perm 3: 3->1800, 4->7200, 5->18000 (for GH₵1 stake)
+    expect(
+      evaluateTicketAgainstWinningNumbers({
         gameType: "Perm 3",
         numbers: [7, 25, 71, 90],
         stakePerLine: 1,
@@ -145,6 +219,20 @@ describe("Ticket formatting & result evaluation", () => {
       matchedNumbers: [7, 25, 71],
       winningCombinations: 1,
       payoutGhs: 1800,
+    });
+
+    expect(
+      evaluateTicketAgainstWinningNumbers({
+        gameType: "Perm 3",
+        numbers: [7, 8, 25, 44, 71],
+        stakePerLine: 1,
+        winningNumbers,
+      })
+    ).toEqual({
+      isWinner: true,
+      matchedNumbers: [7, 8, 25, 44, 71],
+      winningCombinations: 10,
+      payoutGhs: 18000,
     });
   });
 

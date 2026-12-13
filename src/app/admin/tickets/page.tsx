@@ -88,6 +88,10 @@ export default function AdminAllTicketsPage() {
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
+  const [markWinTicket, setMarkWinTicket] = useState<AdminTicketItem | null>(null);
+  const [markWinAmount, setMarkWinAmount] = useState('');
+  const [markWinCreditWallet, setMarkWinCreditWallet] = useState(true);
+  const [markWinSubmitting, setMarkWinSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [actionBanner, setActionBanner] = useState<{
     type: 'success' | 'error';
@@ -258,6 +262,87 @@ export default function AdminAllTicketsPage() {
       setActionBanner({ type: 'error', text: 'Network error processing payout.' });
     } finally {
       setBusyTicketId(null);
+    }
+  };
+
+  const openMarkWinnerModal = (ticket: AdminTicketItem) => {
+    const defaultAmt =
+      ticket.wonAmountGhs > 0
+        ? ticket.wonAmountGhs
+        : ticket.minWinGhs > 0
+        ? ticket.minWinGhs
+        : 0;
+    setMarkWinTicket(ticket);
+    setMarkWinAmount(defaultAmt > 0 ? defaultAmt.toFixed(2) : '');
+    setMarkWinCreditWallet(true);
+  };
+
+  const handleConfirmMarkWinner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!markWinTicket) return;
+
+    const parsedAmount = Number(markWinAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setActionBanner({
+        type: 'error',
+        text: 'Please enter a valid winning payout amount greater than GH₵ 0.00.',
+      });
+      return;
+    }
+
+    setMarkWinSubmitting(true);
+    try {
+      const res = await fetch(`/api/admin/tickets/${markWinTicket.id}/win`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wonAmountGhs: parsedAmount,
+          creditWallet: markWinCreditWallet,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setActionBanner({
+          type: 'error',
+          text: data?.errors?.[0] || 'Failed to mark ticket as winner.',
+        });
+        return;
+      }
+
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === markWinTicket.id
+            ? {
+                ...t,
+                status: 'WON',
+                wonAmountGhs: Number(data.wonAmountGhs ?? parsedAmount),
+                winnerNotified: true,
+                winnerMessage: data.winnerMessage || t.winnerMessage,
+                payoutTransferred: Boolean(data.payoutTransferred),
+                payoutReference: data.payoutReference || t.payoutReference,
+              }
+            : t
+        )
+      );
+
+      setActionBanner({
+        type: 'success',
+        text: markWinCreditWallet
+          ? `Ticket ${markWinTicket.bookingCode} marked as WINNER (GH₵ ${parsedAmount.toFixed(
+              2
+            )}), player notified, and winnings credited to their Wallet!`
+          : `Ticket ${markWinTicket.bookingCode} marked as WINNER (GH₵ ${parsedAmount.toFixed(
+              2
+            )}) and player notified!`,
+      });
+      setMarkWinTicket(null);
+    } catch {
+      setActionBanner({
+        type: 'error',
+        text: 'Network error marking ticket as winner.',
+      });
+    } finally {
+      setMarkWinSubmitting(false);
     }
   };
 
@@ -633,6 +718,18 @@ export default function AdminAllTicketsPage() {
                     <td className="py-3.5 px-3 text-right">
                       <div className="flex flex-col items-end gap-1.5">
                         <div className="flex items-center justify-end gap-2">
+                          {!isWinner &&
+                            t.status !== 'CANCELLED' &&
+                            t.status !== 'REFUNDED' && (
+                              <button
+                                disabled={isBusy}
+                                onClick={() => openMarkWinnerModal(t)}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-400 text-black font-black text-[11px] uppercase tracking-wider hover:bg-emerald-300 disabled:opacity-50 transition shadow cursor-pointer"
+                              >
+                                🏆 Mark Winner
+                              </button>
+                            )}
+
                           {!t.adminConfirmed ? (
                             <button
                               disabled={isBusy}
@@ -738,6 +835,90 @@ export default function AdminAllTicketsPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {markWinTicket && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-3xl bg-zinc-950 border border-emerald-400/50 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-widest mb-1">
+                  🏆 Declare Winning Ticket
+                </span>
+                <h3 className="text-lg font-black text-white">
+                  {markWinTicket.bookingCode} • {markWinTicket.drawName}
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Player: {markWinTicket.customerPhone} • {markWinTicket.gameType} • Numbers:{' '}
+                  {markWinTicket.numbers.map((n) => (n < 10 ? `0${n}` : n)).join(', ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMarkWinTicket(null)}
+                className="text-zinc-400 hover:text-white text-lg font-bold px-2"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmMarkWinner} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
+                  Win Payout Amount (GH₵)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={markWinAmount}
+                  onChange={(e) => setMarkWinAmount(e.target.value)}
+                  placeholder="e.g. 220.00"
+                  className="w-full rounded-xl bg-zinc-900 border border-emerald-500/40 px-4 py-3 text-white font-black text-base focus:outline-none focus:border-emerald-400"
+                />
+                <p className="text-[11px] text-zinc-400 mt-1">
+                  Ticket Min Win: GH₵ {markWinTicket.minWinGhs.toFixed(2)} (you can confirm or adjust)
+                </p>
+              </div>
+
+              <label className="flex items-start gap-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={markWinCreditWallet}
+                  onChange={(e) => setMarkWinCreditWallet(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-400"
+                />
+                <span className="text-xs text-emerald-100 leading-relaxed">
+                  <strong className="text-emerald-300">Credit winning amount directly to player&apos;s Wallet</strong>{' '}
+                  and send instant win notification (player can withdraw to Mobile Money immediately).
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setMarkWinTicket(null)}
+                  disabled={markWinSubmitting}
+                  className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 text-xs font-bold hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={markWinSubmitting}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-400 text-black text-xs font-black uppercase tracking-wider hover:bg-emerald-300 disabled:opacity-50 cursor-pointer"
+                >
+                  {markWinSubmitting
+                    ? 'Processing...'
+                    : markWinCreditWallet
+                    ? '🏆 Confirm Win & Pay to Wallet'
+                    : '🏆 Confirm Win Only'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
