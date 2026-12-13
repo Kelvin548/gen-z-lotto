@@ -2,10 +2,12 @@
 import React from 'react';
 import Link from 'next/link';
 import BrandLogo from '@/components/BrandLogo';
+import { ChristmasEffects } from '@/components/ChristmasTheme';
 
 export default function PublicShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-obsidian text-zinc-100 flex flex-col">
+      <ChristmasEffects />
       {/* Public Nav Header */}
       <header className="border-b border-yellow-500/15 bg-obsidian/90 backdrop-blur-md sticky top-0 z-50 px-6 py-4 flex items-center justify-between max-w-7xl mx-auto w-full">
         <BrandLogo />
