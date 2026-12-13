@@ -86,6 +86,9 @@ export default function CustomerWalletPage() {
   const [transactions, setTransactions] = useState<WalletTransactionItem[]>([]);
   const [winNotifications, setWinNotifications] = useState<WinNotificationItem[]>([]);
   const [lossNotifications, setLossNotifications] = useState<LossNotificationItem[]>([]);
+  const [showAllWinNotifications, setShowAllWinNotifications] = useState<boolean>(false);
+  const [showAllLossNotifications, setShowAllLossNotifications] = useState<boolean>(false);
+  const [showAllTransactions, setShowAllTransactions] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw'>('deposit');
 
   // Deposit state
@@ -450,90 +453,11 @@ export default function CustomerWalletPage() {
         </Link>
       </div>
 
-      {winNotifications.length > 0 && (
-        <div className="rounded-3xl bg-gradient-to-r from-emerald-950/90 via-emerald-900/50 to-zinc-950 border border-emerald-400/50 p-5 shadow-2xl space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-400 text-black text-[10px] font-black uppercase tracking-widest mb-1">
-                🏆 WIN NOTIFICATION
-              </span>
-              <h3 className="text-lg font-black text-white">
-                Congratulations! You Won GH₵{' '}
-                {winNotifications
-                  .reduce((sum, w) => sum + Number(w.wonAmountGhs || 0), 0)
-                  .toFixed(2)}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('withdraw')}
-              className="px-4 py-2 rounded-xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition cursor-pointer"
-            >
-              Cash Out / Withdraw →
-            </button>
-          </div>
-          <div className="space-y-2">
-            {winNotifications.map((wn) => (
-              <div
-                key={wn.ticketId}
-                className="rounded-xl bg-black/40 border border-emerald-500/30 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
-              >
-                <div className="space-y-0.5">
-                  <div className="font-bold text-white">
-                    <span className="font-mono text-yellow-400 mr-2">{wn.bookingCode}</span>
-                    <span>{wn.drawName}</span>
-                  </div>
-                  <p className="text-emerald-200 text-[11px]">
-                    {wn.winnerMessage ||
-                      `Ticket ${wn.bookingCode} (${wn.drawName}) WON GH₵ ${Number(
-                        wn.wonAmountGhs || 0
-                      ).toFixed(2)}.`}
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-black">
-                  {wn.payoutTransferred
-                    ? `Credited GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)} ✓`
-                    : `WON GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)}`}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {lossNotifications.length > 0 && (
-        <div className="rounded-3xl bg-zinc-950/90 border border-amber-500/35 p-4 shadow-xl space-y-2">
-          <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">
-            💬 DRAW RESULT UPDATE
-          </span>
-          <div className="space-y-2">
-            {lossNotifications.map((ln) => (
-              <div
-                key={ln.ticketId}
-                className="rounded-xl bg-black/40 border border-amber-500/25 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
-              >
-                <div>
-                  <span className="font-mono font-bold text-amber-300 mr-2">{ln.bookingCode}</span>
-                  <span className="text-zinc-300 font-semibold mr-2">({ln.drawName})</span>
-                  <p className="text-amber-100 mt-0.5">{ln.winnerMessage}</p>
-                </div>
-                <Link
-                  href="/customer/play"
-                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-black text-[11px] uppercase hover:bg-amber-300 transition"
-                >
-                  Play Next Draw →
-                </Link>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {statusMessage && (
         <div
           className={`rounded-2xl border px-4 py-3 text-xs font-bold ${
             statusMessage.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
               : statusMessage.type === 'error'
               ? 'bg-red-500/10 border-red-500/30 text-red-300'
               : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
@@ -583,7 +507,7 @@ export default function CustomerWalletPage() {
                   <span
                     className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
                       hasPin
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
                         : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
                     }`}
                   >
@@ -661,8 +585,8 @@ export default function CustomerWalletPage() {
                   onClick={() => setActiveTab('withdraw')}
                   className={`py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer ${
                     activeTab === 'withdraw'
-                      ? 'bg-emerald-400 text-black'
-                      : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-emerald-500/40'
+                      ? 'bg-amber-400 text-black'
+                      : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:border-amber-500/40'
                   }`}
                 >
                   Withdraw
@@ -740,8 +664,8 @@ export default function CustomerWalletPage() {
                         onClick={() => setWithdrawProvider(prov.id)}
                         className={`py-2 rounded-xl text-[11px] font-black border transition cursor-pointer ${
                           withdrawProvider === prov.id
-                            ? 'bg-emerald-400 text-black border-emerald-400'
-                            : 'bg-zinc-900 text-zinc-300 border-zinc-800'
+                            ? 'bg-amber-400 text-black border-amber-400'
+                            : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-amber-500/40'
                         }`}
                       >
                         {prov.label}
@@ -754,12 +678,12 @@ export default function CustomerWalletPage() {
                     placeholder="MoMo Number (e.g. 054XXXXXXX)"
                     value={withdrawPhone}
                     onChange={(e) => setWithdrawPhone(e.target.value)}
-                    className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 px-4 text-white text-xs font-bold focus:outline-none focus:border-emerald-400 transition-all"
+                    className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 px-4 text-white text-xs font-bold focus:outline-none focus:border-amber-400 transition-all"
                   />
 
                   <div className="space-y-2">
                     <div className="relative">
-                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-400">
                         GH₵
                       </span>
                       <input
@@ -770,7 +694,7 @@ export default function CustomerWalletPage() {
                         placeholder="Amount to withdraw..."
                         value={withdrawAmount}
                         onChange={(e) => setWithdrawAmount(e.target.value)}
-                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 pl-14 pr-4 text-white text-xs font-bold focus:outline-none focus:border-emerald-400 transition-all"
+                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 pl-14 pr-4 text-white text-xs font-bold focus:outline-none focus:border-amber-400 transition-all"
                       />
                     </div>
                     {balanceGhs >= 1 && (
@@ -784,7 +708,7 @@ export default function CustomerWalletPage() {
                             key={preset.label}
                             type="button"
                             onClick={() => setWithdrawAmount(preset.val)}
-                            className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[10px] font-bold text-zinc-300 hover:border-emerald-400/50 cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[10px] font-bold text-zinc-300 hover:border-amber-400/50 cursor-pointer"
                           >
                             {preset.label}
                           </button>
@@ -818,7 +742,7 @@ export default function CustomerWalletPage() {
                         placeholder="Enter 4-6 digit Wallet PIN"
                         value={withdrawPin}
                         onChange={(e) => setWithdrawPin(e.target.value.replace(/\D/g, ''))}
-                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 px-4 text-white text-xs font-bold tracking-widest focus:outline-none focus:border-emerald-400 transition-all"
+                        className="w-full rounded-2xl bg-zinc-900 border border-zinc-800 py-3 px-4 text-white text-xs font-bold tracking-widest focus:outline-none focus:border-amber-400 transition-all"
                       />
                     </div>
                   )}
@@ -826,7 +750,7 @@ export default function CustomerWalletPage() {
                   <button
                     type="submit"
                     disabled={isSubmittingWithdraw || balanceMinor < 100 || !hasPin}
-                    className="w-full rounded-2xl bg-emerald-400 hover:bg-emerald-300 py-3.5 font-black text-black text-xs uppercase tracking-wider shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all cursor-pointer"
+                    className="w-full rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-500 hover:opacity-95 py-3.5 font-black text-black text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 disabled:opacity-50 transition-all cursor-pointer"
                   >
                     {isSubmittingWithdraw
                       ? 'Processing Withdrawal...'
@@ -837,17 +761,141 @@ export default function CustomerWalletPage() {
             </div>
           </div>
 
+          {winNotifications.length > 0 && (
+            <div className="rounded-3xl bg-gradient-to-r from-amber-950/80 via-yellow-950/40 to-zinc-950 border border-amber-400/50 p-5 shadow-2xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-400 text-black text-[10px] font-black uppercase tracking-widest mb-1">
+                    🏆 WIN NOTIFICATION
+                  </span>
+                  <h3 className="text-lg font-black text-white">
+                    Congratulations! You Won GH₵{' '}
+                    {winNotifications
+                      .reduce((sum, w) => sum + Number(w.wonAmountGhs || 0), 0)
+                      .toFixed(2)}
+                  </h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {winNotifications.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllWinNotifications((prev) => !prev)}
+                      className="px-3.5 py-2 rounded-xl bg-zinc-900 border border-amber-400/40 text-amber-300 font-black text-xs uppercase tracking-wider hover:bg-zinc-800 transition cursor-pointer"
+                    >
+                      {showAllWinNotifications
+                        ? 'Minimize'
+                        : `View All (${winNotifications.length})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('withdraw')}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-wider hover:opacity-95 transition cursor-pointer"
+                  >
+                    Cash Out / Withdraw →
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {(showAllWinNotifications
+                  ? winNotifications
+                  : winNotifications.slice(0, 2)
+                ).map((wn) => (
+                  <div
+                    key={wn.ticketId}
+                    className="rounded-xl bg-black/40 border border-amber-500/30 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-white">
+                        <span className="font-mono text-yellow-400 mr-2">{wn.bookingCode}</span>
+                        <span>{wn.drawName}</span>
+                      </div>
+                      <p className="text-amber-100/90 text-[11px]">
+                        {wn.winnerMessage ||
+                          `Ticket ${wn.bookingCode} (${wn.drawName}) WON GH₵ ${Number(
+                            wn.wonAmountGhs || 0
+                          ).toFixed(2)}.`}
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black">
+                      {wn.payoutTransferred
+                        ? `Credited GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)} ✓`
+                        : `WON GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {lossNotifications.length > 0 && (
+            <div className="rounded-3xl bg-zinc-950/90 border border-amber-500/35 p-4 shadow-xl space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+                  💬 DRAW RESULT UPDATE ({lossNotifications.length})
+                </span>
+                {lossNotifications.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllLossNotifications((prev) => !prev)}
+                    className="px-3 py-1 rounded-xl bg-zinc-900 border border-amber-500/30 text-amber-300 font-black text-[11px] uppercase tracking-wider hover:bg-zinc-800 transition cursor-pointer"
+                  >
+                    {showAllLossNotifications
+                      ? 'Minimize'
+                      : `View All (${lossNotifications.length})`}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {(showAllLossNotifications
+                  ? lossNotifications
+                  : lossNotifications.slice(0, 2)
+                ).map((ln) => (
+                  <div
+                    key={ln.ticketId}
+                    className="rounded-xl bg-black/40 border border-amber-500/25 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-mono font-bold text-amber-300 mr-2">{ln.bookingCode}</span>
+                      <span className="text-zinc-300 font-semibold mr-2">({ln.drawName})</span>
+                      <p className="text-amber-100 mt-0.5">{ln.winnerMessage}</p>
+                    </div>
+                    <Link
+                      href="/customer/play"
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-black text-[11px] uppercase hover:bg-amber-300 transition"
+                    >
+                      Play Next Draw →
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="bg-zinc-950/80 backdrop-blur-xl border border-zinc-800 rounded-3xl p-6 shadow-xl space-y-4">
-            <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest">
-              Wallet Activity &amp; Transactions
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest">
+                Wallet Activity &amp; Transactions
+              </h3>
+              {transactions.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllTransactions((prev) => !prev)}
+                  className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-amber-500/30 text-amber-300 text-[11px] font-black uppercase tracking-wider hover:bg-zinc-800 transition cursor-pointer"
+                >
+                  {showAllTransactions
+                    ? 'Minimize (Show 5)'
+                    : `View All (${transactions.length})`}
+                </button>
+              )}
+            </div>
             {transactions.length === 0 ? (
               <p className="text-xs text-zinc-500">
                 No wallet transactions recorded yet. Upload funds to get started.
               </p>
             ) : (
               <div className="space-y-2">
-                {transactions.map((tx) => {
+                {(showAllTransactions ? transactions : transactions.slice(0, 5)).map((tx) => {
                   const info = formatTransactionLabel(tx);
                   return (
                     <div
