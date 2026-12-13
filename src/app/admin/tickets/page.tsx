@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import FloatingBubbles from '@/components/FloatingBubbles';
 
 interface AdminTicketItem {
@@ -798,14 +799,14 @@ export default function AdminAllTicketsPage() {
                               </span>
                             )}
 
-                            <a
-                              href={`https://wa.me/${waTargetPhone}?text=${waText}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2 py-1 rounded-lg bg-green-500/15 border border-green-500/40 text-green-300 text-[10px] font-bold hover:bg-green-500/25"
+                            <Link
+                              href={`/admin/chat?userId=${encodeURIComponent(
+                                t.userId
+                              )}&bookingCode=${encodeURIComponent(t.bookingCode)}`}
+                              className="px-2.5 py-1 rounded-lg bg-green-500/15 border border-green-500/40 text-green-300 text-[10px] font-bold hover:bg-green-500/25"
                             >
-                              WhatsApp
-                            </a>
+                              💬 Live Chat
+                            </Link>
 
                             {!t.payoutTransferred ? (
                               <>

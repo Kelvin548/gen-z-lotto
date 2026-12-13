@@ -72,6 +72,20 @@ export default function AdminLiveChatPage() {
   }, [activeUserId]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paramUserId = params.get('userId')?.trim() || '';
+    const paramBookingCode = params.get('bookingCode')?.trim() || '';
+    if (paramUserId) {
+      setActiveUserId(paramUserId);
+    }
+    if (paramBookingCode) {
+      setReplyText(
+        `Hello! Regarding your winning ticket ${paramBookingCode}, `
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     loadInbox(activeUserId);
     const interval = setInterval(() => loadInbox(activeUserId), 4000);
     return () => clearInterval(interval);

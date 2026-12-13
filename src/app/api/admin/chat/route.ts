@@ -88,6 +88,29 @@ export async function GET(request: Request) {
     }
 
     const threads = Array.from(threadMap.values());
+
+    if (activeUserId && !threadMap.has(activeUserId)) {
+      const targetUser = await prisma.user.findUnique({
+        where: { id: activeUserId },
+        select: {
+          id: true,
+          phoneNumber: true,
+          profile: { select: { fullName: true } },
+        },
+      });
+      if (targetUser) {
+        threads.unshift({
+          userId: targetUser.id,
+          phoneNumber: targetUser.phoneNumber,
+          fullName: targetUser.profile?.fullName || null,
+          lastMessage: "Start a conversation with this player...",
+          lastSenderRole: "ADMIN",
+          lastMessageAt: new Date().toISOString(),
+          unreadCount: 0,
+        });
+      }
+    }
+
     const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0);
 
     const activeMessages = activeUserId
