@@ -106,10 +106,12 @@ export default function AdminAllTicketsPage() {
   const [markWinRecipientProvider, setMarkWinRecipientProvider] = useState('MTN');
   const [markWinLossMessage, setMarkWinLossMessage] = useState(LOSS_ENCOURAGEMENT_MESSAGES[0]);
   const [markWinSubmitting, setMarkWinSubmitting] = useState(false);
+  const [markWinError, setMarkWinError] = useState('');
 
   const [walletPayTicket, setWalletPayTicket] = useState<AdminTicketItem | null>(null);
   const [walletPayAmount, setWalletPayAmount] = useState('');
   const [walletPaySubmitting, setWalletPaySubmitting] = useState(false);
+  const [walletPayError, setWalletPayError] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [actionBanner, setActionBanner] = useState<{
     type: 'success' | 'error';
@@ -299,6 +301,7 @@ export default function AdminAllTicketsPage() {
     setMarkWinRecipientPhone(ticket.momoPhone || ticket.customerPhone || '');
     setMarkWinRecipientProvider((ticket.momoProvider || 'MTN').toUpperCase());
     setMarkWinLossMessage(LOSS_ENCOURAGEMENT_MESSAGES[0]);
+    setMarkWinError('');
   };
 
   const openWalletPayModal = (ticket: AdminTicketItem) => {
@@ -310,18 +313,17 @@ export default function AdminAllTicketsPage() {
         : 0;
     setWalletPayTicket(ticket);
     setWalletPayAmount(defaultAmt > 0 ? defaultAmt.toFixed(2) : '');
+    setWalletPayError('');
   };
 
   const handleConfirmWalletPay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!walletPayTicket) return;
+    setWalletPayError('');
 
     const parsedAmount = Number(walletPayAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setActionBanner({
-        type: 'error',
-        text: 'Please enter a valid payout amount greater than GH₵ 0.00.',
-      });
+      setWalletPayError('Please enter a valid payout amount greater than GH₵ 0.00.');
       return;
     }
 
@@ -337,10 +339,7 @@ export default function AdminAllTicketsPage() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
-        setActionBanner({
-          type: 'error',
-          text: data?.errors?.[0] || 'Failed to credit player wallet.',
-        });
+        setWalletPayError(data?.errors?.[0] || `Failed to credit player wallet (HTTP ${res.status}).`);
         return;
       }
 
@@ -368,10 +367,7 @@ export default function AdminAllTicketsPage() {
       });
       setWalletPayTicket(null);
     } catch {
-      setActionBanner({
-        type: 'error',
-        text: 'Network error crediting player wallet.',
-      });
+      setWalletPayError('Network error crediting player wallet.');
     } finally {
       setWalletPaySubmitting(false);
     }
@@ -463,10 +459,7 @@ export default function AdminAllTicketsPage() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
-        setActionBanner({
-          type: 'error',
-          text: data?.errors?.[0] || 'Failed to mark ticket as winner.',
-        });
+        setMarkWinError(data?.errors?.[0] || `Failed to mark ticket as winner (HTTP ${res.status}).`);
         return;
       }
 
@@ -1042,6 +1035,11 @@ export default function AdminAllTicketsPage() {
             </div>
 
             <form onSubmit={handleConfirmMarkWinner} className="space-y-4">
+              {markWinError && (
+                <div className="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs font-bold text-red-300">
+                  ❌ {markWinError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
                   Ticket Outcome
@@ -1328,6 +1326,11 @@ export default function AdminAllTicketsPage() {
               </div>
 
               <form onSubmit={handleConfirmWalletPay} className="space-y-4">
+                {walletPayError && (
+                  <div className="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs font-bold text-red-300">
+                    ❌ {walletPayError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
                     Amount to Pay to Wallet (GH₵)

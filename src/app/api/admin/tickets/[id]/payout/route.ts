@@ -198,129 +198,133 @@ export async function POST(
 
     const paidAt = new Date().toISOString();
     const winnerMessage =
-      typeof existingData.winnerMessage === "string" && existingData.winnerMessage
-        ? existingData.winnerMessage
-        : mode === "wallet"
+      mode === "wallet"
         ? `Congratulations! Your winning payout of GH₵ ${wonAmountGhs.toFixed(
             2
           )} for ticket ${ticket.bookingCode} has been credited directly to your Wallet balance. You can stake again or withdraw to Mobile Money!`
+        : typeof existingData.winnerMessage === "string" &&
+          existingData.winnerMessage
+        ? existingData.winnerMessage
         : `Congratulations! Your winning payout of GH₵ ${wonAmountGhs.toFixed(
             2
           )} for ticket ${ticket.bookingCode} has been sent to MoMo ${normalizedPhone} (${provider}).`;
 
-    await prisma.$transaction(async (tx) => {
-      let targetWalletId: string | null = null;
+    await prisma.$transaction(
+      async (tx) => {
+        let targetWalletId: string | null = null;
 
-      if (mode === "wallet") {
-        const userWallet = await tx.wallet.upsert({
-          where: { userId: ticket.user.id },
-          update: {},
-          create: {
-            userId: ticket.user.id,
-            availableBalanceMinor: 0n,
-            heldBalanceMinor: 0n,
-            currency: "GHS",
-            status: WalletStatus.ACTIVE,
-          },
-          select: { id: true, status: true },
-        });
+        if (mode === "wallet") {
+          const userWallet = await tx.wallet.upsert({
+            where: { userId: ticket.user.id },
+            update: {},
+            create: {
+              userId: ticket.user.id,
+              availableBalanceMinor: 0n,
+              heldBalanceMinor: 0n,
+              currency: "GHS",
+              status: WalletStatus.ACTIVE,
+            },
+            select: { id: true, status: true },
+          });
 
-        if (userWallet.status !== WalletStatus.ACTIVE) {
-          throw new Error("WALLET_SUSPENDED");
+          if (userWallet.status !== WalletStatus.ACTIVE) {
+            throw new Error("WALLET_SUSPENDED");
+          }
+
+          await tx.wallet.update({
+            where: { id: userWallet.id },
+            data: {
+              availableBalanceMinor: { increment: amountMinor },
+            },
+          });
+
+          targetWalletId = userWallet.id;
         }
 
-        await tx.wallet.update({
-          where: { id: userWallet.id },
-          data: {
-            availableBalanceMinor: { increment: amountMinor },
-          },
-        });
+        const [creditTx] = await Promise.all([
+          tx.financialTransaction.create({
+            data: {
+              reference: payoutReference,
+              type: FinancialTransactionType.WINNING_CREDIT,
+              status: FinancialTransactionStatus.COMPLETED,
+              amountMinor,
+              currency: "GHS",
+              actorId: ticket.user.id,
+              ticketId: ticket.id,
+              paymentProvider:
+                mode === "wallet"
+                  ? "WALLET_WINNING_CREDIT"
+                  : mode === "paystack"
+                  ? "PAYSTACK_TRANSFER_MOMO"
+                  : "MANUAL_MOMO",
+              metadata: {
+                bookingCode: ticket.bookingCode,
+                momoPhone: mode === "wallet" ? null : normalizedPhone,
+                momoProvider: mode === "wallet" ? "WALLET" : provider,
+                mode,
+                transferStatus,
+                paystackTransferCode: paystackTransferCode || null,
+                paidByAdmin: auth.user.phoneNumber,
+              } as Prisma.InputJsonValue,
+            },
+          }),
+          tx.ticketLine.update({
+            where: { id: line.id },
+            data: {
+              numbers: {
+                ...existingData,
+                wonAmountGhs,
+                payoutTransferred: true,
+                payoutReference,
+                payoutMode: mode,
+                payoutStatus: transferStatus,
+                payoutPhone: mode === "wallet" ? null : normalizedPhone,
+                payoutProvider: mode === "wallet" ? "WALLET" : provider,
+                payoutAt: paidAt,
+                payoutBy: auth.user.phoneNumber,
+                paystackTransferCode: paystackTransferCode || null,
+                winnerNotified: true,
+                winnerNotifiedAt: existingData.winnerNotifiedAt || paidAt,
+                winnerMessage,
+              } as Prisma.InputJsonValue,
+            },
+          }),
+          tx.auditLog.create({
+            data: {
+              action:
+                mode === "wallet"
+                  ? "WINNER_WALLET_CREDITED"
+                  : "WINNER_PAYOUT_TRANSFERRED",
+              entity: "Ticket",
+              entityId: ticket.id,
+              payload: {
+                bookingCode: ticket.bookingCode,
+                wonAmountGhs,
+                momoPhone: mode === "wallet" ? null : normalizedPhone,
+                momoProvider: mode === "wallet" ? "WALLET" : provider,
+                mode,
+                payoutReference,
+                paidBy: auth.user.phoneNumber,
+              } as Prisma.InputJsonValue,
+            },
+          }),
+        ]);
 
-        targetWalletId = userWallet.id;
-      }
-
-      await tx.ticketLine.update({
-        where: { id: line.id },
-        data: {
-          numbers: {
-            ...existingData,
-            wonAmountGhs,
-            payoutTransferred: true,
-            payoutReference,
-            payoutMode: mode,
-            payoutStatus: transferStatus,
-            payoutPhone: mode === "wallet" ? null : normalizedPhone,
-            payoutProvider: mode === "wallet" ? "WALLET" : provider,
-            payoutAt: paidAt,
-            payoutBy: auth.user.phoneNumber,
-            paystackTransferCode: paystackTransferCode || null,
-            winnerNotified: true,
-            winnerNotifiedAt: existingData.winnerNotifiedAt || paidAt,
-            winnerMessage,
-          } as Prisma.InputJsonValue,
-        },
-      });
-
-      const creditTx = await tx.financialTransaction.create({
-        data: {
-          reference: payoutReference,
-          type: FinancialTransactionType.WINNING_CREDIT,
-          status: FinancialTransactionStatus.COMPLETED,
-          amountMinor,
-          currency: "GHS",
-          actorId: ticket.user.id,
-          ticketId: ticket.id,
-          paymentProvider:
-            mode === "wallet"
-              ? "WALLET_WINNING_CREDIT"
-              : mode === "paystack"
-              ? "PAYSTACK_TRANSFER_MOMO"
-              : "MANUAL_MOMO",
-          metadata: {
-            bookingCode: ticket.bookingCode,
-            momoPhone: mode === "wallet" ? null : normalizedPhone,
-            momoProvider: mode === "wallet" ? "WALLET" : provider,
-            mode,
-            transferStatus,
-            paystackTransferCode: paystackTransferCode || null,
-            paidByAdmin: auth.user.phoneNumber,
-          } as Prisma.InputJsonValue,
-        },
-      });
-
-      if (targetWalletId) {
-        await tx.ledgerEntry.create({
-          data: {
-            transactionId: creditTx.id,
-            walletId: targetWalletId,
-            direction: LedgerEntryDirection.CREDIT,
-            amountMinor,
-            currency: "GHS",
-            description: `Winning payout credited (${ticket.bookingCode})`,
-          },
-        });
-      }
-
-      await tx.auditLog.create({
-        data: {
-          action:
-            mode === "wallet"
-              ? "WINNER_WALLET_CREDITED"
-              : "WINNER_PAYOUT_TRANSFERRED",
-          entity: "Ticket",
-          entityId: ticket.id,
-          payload: {
-            bookingCode: ticket.bookingCode,
-            wonAmountGhs,
-            momoPhone: mode === "wallet" ? null : normalizedPhone,
-            momoProvider: mode === "wallet" ? "WALLET" : provider,
-            mode,
-            payoutReference,
-            paidBy: auth.user.phoneNumber,
-          } as Prisma.InputJsonValue,
-        },
-      });
-    });
+        if (targetWalletId) {
+          await tx.ledgerEntry.create({
+            data: {
+              transactionId: creditTx.id,
+              walletId: targetWalletId,
+              direction: LedgerEntryDirection.CREDIT,
+              amountMinor,
+              currency: "GHS",
+              description: `Winning payout credited (${ticket.bookingCode})`,
+            },
+          });
+        }
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
 
     return NextResponse.json({
       success: true,
