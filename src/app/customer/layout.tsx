@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import FloatingBubbles from '@/components/FloatingBubbles';
 import CustomerLiveChat from '@/components/CustomerLiveChat';
 import {
@@ -14,8 +14,23 @@ import { isChristmasSeason } from '@/lib/seasonal';
 
 export default function CustomerLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [balanceGhs, setBalanceGhs] = useState<string>('0.00');
   const [christmas, setChristmas] = useState<boolean>(false);
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    } finally {
+      router.push('/auth/login');
+      router.refresh();
+    }
+  };
 
   useEffect(() => {
     setChristmas(isChristmasSeason());
@@ -106,9 +121,14 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
             <span className="text-xs text-zinc-400">Wallet:</span>
             <span className="text-sm font-bold text-yellow-400">GH¢ {balanceGhs}</span>
           </Link>
-          <Link href="/customer/account" className="w-9 h-9 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 flex items-center justify-center text-black font-extrabold text-sm shadow-md">
-            U
-          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-wider shadow-md hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+          >
+            {loggingOut ? 'Logging out...' : 'Logout'}
+          </button>
         </div>
         </div>
       </header>
