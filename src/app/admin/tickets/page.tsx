@@ -868,8 +868,9 @@ export default function AdminAllTicketsPage() {
       )}
 
       {markWinTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl bg-zinc-950 border border-emerald-400/50 p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-sm p-4">
+          <div className="flex min-h-full items-center justify-center">
+            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-zinc-950 border border-emerald-400/50 p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-widest mb-1">
@@ -1058,6 +1059,7 @@ export default function AdminAllTicketsPage() {
                 </button>
               </div>
             </form>
+            </div>
           </div>
         </div>
       )}
