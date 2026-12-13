@@ -17,6 +17,7 @@ import {
 } from "@/lib/payments/paystack";
 
 const MarkWinnerSchema = z.object({
+  outcome: z.enum(["WON", "LOST"]).optional().default("WON"),
   wonAmountGhs: z.number().positive("Win payout amount must be greater than 0.").optional(),
   creditWallet: z.boolean().optional(),
   payoutMode: z.enum(["wallet", "paystack", "none"]).optional(),
@@ -58,11 +59,11 @@ export async function POST(
       );
     }
 
-    const { matchedNumbers, message } = parsed.data;
+    const { outcome, matchedNumbers, message } = parsed.data;
     const payoutMode: "wallet" | "paystack" | "none" =
       parsed.data.payoutMode ??
       (parsed.data.creditWallet === false ? "none" : "wallet");
-    const shouldPay = payoutMode === "wallet" || payoutMode === "paystack";
+    const shouldPay = outcome === "WON" && (payoutMode === "wallet" || payoutMode === "paystack");
 
     const ticket = await prisma.ticket.findUnique({
       where: { id },
@@ -106,6 +107,76 @@ export async function POST(
     }
 
     const existingData = parseLineJson(line.numbers);
+
+    if (outcome === "LOST") {
+      if (existingData.payoutTransferred === true) {
+        return NextResponse.json(
+          {
+            success: false,
+            errors: [`Ticket ${ticket.bookingCode} has already been paid out and cannot be marked as lost.`],
+          },
+          { status: 409 }
+        );
+      }
+
+      const drawName =
+        typeof existingData.drawName === "string"
+          ? existingData.drawName
+          : "National 5/90 Draw";
+      const nowIso = new Date().toISOString();
+      const lossMessage =
+        message ||
+        `Sorry, your ticket ${ticket.bookingCode} (${drawName}) did not win this time. Better luck next time!`;
+
+      await prisma.$transaction(async (tx) => {
+        await tx.ticket.update({
+          where: { id: ticket.id },
+          data: { status: TicketStatus.LOST },
+        });
+
+        await tx.ticketLine.update({
+          where: { id: line.id },
+          data: {
+            numbers: {
+              ...existingData,
+              wonAmountGhs: 0,
+              lossMarkedAt: nowIso,
+              lossMarkedBy: auth.user.phoneNumber,
+              winnerNotified: true,
+              winnerNotifiedAt: nowIso,
+              winnerNotifiedBy: auth.user.phoneNumber,
+              winnerMessage: lossMessage,
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            action: "TICKET_MARKED_LOST",
+            entity: "Ticket",
+            entityId: ticket.id,
+            payload: {
+              bookingCode: ticket.bookingCode,
+              drawName,
+              lossMessage,
+              markedBy: auth.user.phoneNumber,
+            } as Prisma.InputJsonValue,
+          },
+        });
+      });
+
+      return NextResponse.json({
+        success: true,
+        id: ticket.id,
+        bookingCode: ticket.bookingCode,
+        status: TicketStatus.LOST,
+        wonAmountGhs: 0,
+        winnerNotified: true,
+        winnerMessage: lossMessage,
+        payoutTransferred: false,
+        payoutReference: null,
+      });
+    }
 
     const resolvedAmountGhs =
       parsed.data.wonAmountGhs ??

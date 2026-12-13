@@ -76,6 +76,13 @@ function toWhatsAppPhone(raw: string): string {
 
 const PAGE_SIZE = 10;
 
+const LOSS_ENCOURAGEMENT_MESSAGES = [
+  'Sorry, you lost this draw. Better luck next time!',
+  'Sorry, you lost. You were so close! Keep playing — your big win is coming!',
+  "Not a win this time, but don't give up! Wishing you the very best in the next draw!",
+  'Tough luck this round! Stay positive and try your lucky numbers again next draw!',
+];
+
 export default function AdminAllTicketsPage() {
   const [tickets, setTickets] = useState<AdminTicketItem[]>([]);
   const [todayKey, setTodayKey] = useState(() => new Date().toISOString().slice(0, 10));
@@ -90,13 +97,19 @@ export default function AdminAllTicketsPage() {
   const [loading, setLoading] = useState(true);
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
   const [markWinTicket, setMarkWinTicket] = useState<AdminTicketItem | null>(null);
+  const [markWinOutcome, setMarkWinOutcome] = useState<'WON' | 'LOST'>('WON');
   const [markWinAmount, setMarkWinAmount] = useState('');
   const [markWinPayoutMode, setMarkWinPayoutMode] = useState<'paystack' | 'wallet' | 'none'>('paystack');
   const [markWinSenderPhone, setMarkWinSenderPhone] = useState('');
   const [markWinSenderProvider, setMarkWinSenderProvider] = useState('MTN');
   const [markWinRecipientPhone, setMarkWinRecipientPhone] = useState('');
   const [markWinRecipientProvider, setMarkWinRecipientProvider] = useState('MTN');
+  const [markWinLossMessage, setMarkWinLossMessage] = useState(LOSS_ENCOURAGEMENT_MESSAGES[0]);
   const [markWinSubmitting, setMarkWinSubmitting] = useState(false);
+
+  const [walletPayTicket, setWalletPayTicket] = useState<AdminTicketItem | null>(null);
+  const [walletPayAmount, setWalletPayAmount] = useState('');
+  const [walletPaySubmitting, setWalletPaySubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [actionBanner, setActionBanner] = useState<{
     type: 'success' | 'error';
@@ -278,17 +291,144 @@ export default function AdminAllTicketsPage() {
         ? ticket.minWinGhs
         : 0;
     setMarkWinTicket(ticket);
+    setMarkWinOutcome('WON');
     setMarkWinAmount(defaultAmt > 0 ? defaultAmt.toFixed(2) : '');
     setMarkWinPayoutMode('paystack');
     setMarkWinSenderPhone('0544893582');
     setMarkWinSenderProvider('MTN');
     setMarkWinRecipientPhone(ticket.momoPhone || ticket.customerPhone || '');
     setMarkWinRecipientProvider((ticket.momoProvider || 'MTN').toUpperCase());
+    setMarkWinLossMessage(LOSS_ENCOURAGEMENT_MESSAGES[0]);
+  };
+
+  const openWalletPayModal = (ticket: AdminTicketItem) => {
+    const defaultAmt =
+      ticket.wonAmountGhs > 0
+        ? ticket.wonAmountGhs
+        : ticket.minWinGhs > 0
+        ? ticket.minWinGhs
+        : 0;
+    setWalletPayTicket(ticket);
+    setWalletPayAmount(defaultAmt > 0 ? defaultAmt.toFixed(2) : '');
+  };
+
+  const handleConfirmWalletPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!walletPayTicket) return;
+
+    const parsedAmount = Number(walletPayAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setActionBanner({
+        type: 'error',
+        text: 'Please enter a valid payout amount greater than GH₵ 0.00.',
+      });
+      return;
+    }
+
+    setWalletPaySubmitting(true);
+    try {
+      const res = await fetch(`/api/admin/tickets/${walletPayTicket.id}/payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'wallet',
+          amountGhs: parsedAmount,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setActionBanner({
+          type: 'error',
+          text: data?.errors?.[0] || 'Failed to credit player wallet.',
+        });
+        return;
+      }
+
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === walletPayTicket.id
+            ? {
+                ...t,
+                wonAmountGhs: Number(data.amountGhs ?? parsedAmount),
+                payoutTransferred: true,
+                payoutReference: data.payoutReference,
+                winnerNotified: true,
+                winnerMessage: data.winnerMessage || t.winnerMessage,
+              }
+            : t
+        )
+      );
+      setActionBanner({
+        type: 'success',
+        text: `Credited GH₵ ${Number(data.amountGhs ?? parsedAmount).toFixed(
+          2
+        )} directly into ${data.momoPhone || walletPayTicket.customerPhone}'s Wallet (${
+          data.payoutReference
+        })! Player can now stake or withdraw to MoMo.`,
+      });
+      setWalletPayTicket(null);
+    } catch {
+      setActionBanner({
+        type: 'error',
+        text: 'Network error crediting player wallet.',
+      });
+    } finally {
+      setWalletPaySubmitting(false);
+    }
   };
 
   const handleConfirmMarkWinner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!markWinTicket) return;
+
+    if (markWinOutcome === 'LOST') {
+      setMarkWinSubmitting(true);
+      try {
+        const res = await fetch(`/api/admin/tickets/${markWinTicket.id}/win`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            outcome: 'LOST',
+            message: markWinLossMessage.trim() || LOSS_ENCOURAGEMENT_MESSAGES[0],
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          setActionBanner({
+            type: 'error',
+            text: data?.errors?.[0] || 'Failed to mark ticket as lost.',
+          });
+          return;
+        }
+
+        setTickets((prev) =>
+          prev.map((t) =>
+            t.id === markWinTicket.id
+              ? {
+                  ...t,
+                  status: 'LOST',
+                  wonAmountGhs: 0,
+                  winnerNotified: true,
+                  winnerMessage: data.winnerMessage || markWinLossMessage,
+                }
+              : t
+          )
+        );
+        setActionBanner({
+          type: 'success',
+          text: `Ticket ${markWinTicket.bookingCode} marked as Not Won and encouragement notification sent to ${markWinTicket.customerPhone}.`,
+        });
+        setMarkWinTicket(null);
+      } catch {
+        setActionBanner({
+          type: 'error',
+          text: 'Network error updating ticket result.',
+        });
+      } finally {
+        setMarkWinSubmitting(false);
+      }
+      return;
+    }
 
     const parsedAmount = Number(markWinAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -749,6 +889,7 @@ export default function AdminAllTicketsPage() {
                       <div className="flex flex-col items-end gap-1.5">
                         <div className="flex items-center justify-end gap-2">
                           {!isWinner &&
+                            t.status !== 'LOST' &&
                             t.status !== 'CANCELLED' &&
                             t.status !== 'REFUNDED' && (
                               <button
@@ -756,9 +897,15 @@ export default function AdminAllTicketsPage() {
                                 onClick={() => openMarkWinnerModal(t)}
                                 className="px-3 py-1.5 rounded-xl bg-emerald-400 text-black font-black text-[11px] uppercase tracking-wider hover:bg-emerald-300 disabled:opacity-50 transition shadow cursor-pointer"
                               >
-                                🏆 Mark Winner
+                                ⚖️ Set Result
                               </button>
                             )}
+
+                          {t.status === 'LOST' && t.winnerNotified && (
+                            <span className="text-[10px] font-bold text-zinc-400 bg-zinc-900 border border-zinc-700 px-2.5 py-1 rounded-xl">
+                              Not Won • Notified ✓
+                            </span>
+                          )}
 
                           {!t.adminConfirmed ? (
                             <button
@@ -812,7 +959,7 @@ export default function AdminAllTicketsPage() {
                               <>
                                 <button
                                   disabled={isBusy}
-                                  onClick={() => handlePayWinner(t, 'wallet')}
+                                  onClick={() => openWalletPayModal(t)}
                                   className="px-2.5 py-1 rounded-lg bg-amber-400 text-black font-black text-[10px] uppercase hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
                                 >
                                   💰 Pay to Wallet
@@ -895,6 +1042,91 @@ export default function AdminAllTicketsPage() {
             </div>
 
             <form onSubmit={handleConfirmMarkWinner} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
+                  Ticket Outcome
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMarkWinOutcome('WON')}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-black uppercase tracking-wider transition cursor-pointer ${
+                      markWinOutcome === 'WON'
+                        ? 'bg-emerald-400 text-black border-emerald-300'
+                        : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-600'
+                    }`}
+                  >
+                    🏆 Person Won
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarkWinOutcome('LOST')}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-black uppercase tracking-wider transition cursor-pointer ${
+                      markWinOutcome === 'LOST'
+                        ? 'bg-amber-400 text-black border-amber-300'
+                        : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-600'
+                    }`}
+                  >
+                    😔 Person Lost
+                  </button>
+                </div>
+              </div>
+
+              {markWinOutcome === 'LOST' ? (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-1.5">
+                      Choose Encouragement Message
+                    </label>
+                    <div className="space-y-1.5">
+                      {LOSS_ENCOURAGEMENT_MESSAGES.map((msg, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setMarkWinLossMessage(msg)}
+                          className={`w-full text-left rounded-xl border px-3 py-2 text-xs transition cursor-pointer ${
+                            markWinLossMessage === msg
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-100 font-bold'
+                              : 'bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                          }`}
+                        >
+                          {msg}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                      Message to Player (Editable)
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={markWinLossMessage}
+                      onChange={(e) => setMarkWinLossMessage(e.target.value)}
+                      className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setMarkWinTicket(null)}
+                      disabled={markWinSubmitting}
+                      className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 text-xs font-bold hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={markWinSubmitting}
+                      className="px-5 py-2.5 rounded-xl bg-amber-400 text-black text-xs font-black uppercase tracking-wider hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                    >
+                      {markWinSubmitting ? 'Sending...' : '💬 Mark Lost & Send Message'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
                   Win Payout Amount (GH₵)
@@ -1059,7 +1291,84 @@ export default function AdminAllTicketsPage() {
                     : '🏆 Confirm Win Only'}
                 </button>
               </div>
+                </>
+              )}
             </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {walletPayTicket && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-sm p-4">
+          <div className="flex min-h-full items-center justify-center">
+            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl bg-zinc-950 border border-amber-400/50 p-5 sm:p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-widest mb-1">
+                    💰 Pay Winnings to Player Wallet
+                  </span>
+                  <h3 className="text-lg font-black text-white">
+                    {walletPayTicket.bookingCode} • {walletPayTicket.drawName}
+                  </h3>
+                  <p className="text-xs text-zinc-300 mt-1">
+                    Player Number:{' '}
+                    <strong className="text-amber-300 font-mono">
+                      {walletPayTicket.customerPhone}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWalletPayTicket(null)}
+                  className="text-zinc-400 hover:text-white text-lg font-bold px-2"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmWalletPay} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
+                    Amount to Pay to Wallet (GH₵)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={walletPayAmount}
+                    onChange={(e) => setWalletPayAmount(e.target.value)}
+                    placeholder="e.g. 1800.00"
+                    className="w-full rounded-xl bg-zinc-900 border border-amber-400/50 px-4 py-3 text-white font-black text-base focus:outline-none focus:border-amber-400"
+                  />
+                  <p className="text-[11px] text-zinc-400 mt-1.5">
+                    This credits real spendable GH₵ directly into{' '}
+                    <strong className="text-white">{walletPayTicket.customerPhone}</strong>&apos;s
+                    Wallet balance so they can stake another bet or withdraw to MoMo.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setWalletPayTicket(null)}
+                    disabled={walletPaySubmitting}
+                    className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 text-xs font-bold hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={walletPaySubmitting}
+                    className="px-5 py-2.5 rounded-xl bg-amber-400 text-black text-xs font-black uppercase tracking-wider hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                  >
+                    {walletPaySubmitting
+                      ? 'Crediting Wallet...'
+                      : `💰 Pay GH₵ ${Number(walletPayAmount || 0).toFixed(2)} to Wallet`}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         </div>

@@ -353,6 +353,18 @@ export default function MyTicketsPage() {
                       </div>
                     )}
 
+                    {ticket.status === 'LOST' && ticket.winnerMessage && (
+                      <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                        <span>💬 {ticket.winnerMessage}</span>
+                        <Link
+                          href="/customer/play"
+                          className="font-black text-amber-300 hover:text-amber-200 underline"
+                        >
+                          Try Next Draw →
+                        </Link>
+                      </div>
+                    )}
+
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between pt-3 border-t border-zinc-900 gap-2 text-xs">
                       <div className="text-zinc-400">
                         Total Paid:{' '}

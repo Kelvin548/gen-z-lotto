@@ -16,6 +16,11 @@ export default function CustomerDashboardPage() {
   const [balanceGhs, setBalanceGhs] = useState<string>('0.00');
   const [draws, setDraws] = useState<any[]>([]);
   const [winningTickets, setWinningTickets] = useState<WinningNotice[]>([]);
+  const [recentLossNote, setRecentLossNote] = useState<{
+    bookingCode: string;
+    drawName: string;
+    message: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -45,6 +50,16 @@ export default function CustomerDashboardPage() {
             setWinningTickets(
               tData.tickets.filter((t: any) => t.status === 'WON')
             );
+            const firstLostWithMsg = tData.tickets.find(
+              (t: any) => t.status === 'LOST' && t.winnerMessage
+            );
+            if (firstLostWithMsg) {
+              setRecentLossNote({
+                bookingCode: firstLostWithMsg.bookingCode,
+                drawName: firstLostWithMsg.drawName,
+                message: firstLostWithMsg.winnerMessage,
+              });
+            }
           }
         }
       } catch (err) {
@@ -86,6 +101,23 @@ export default function CustomerDashboardPage() {
             className="px-6 py-3 rounded-2xl bg-emerald-400 text-black font-black text-xs uppercase tracking-wider hover:bg-emerald-300 transition shrink-0"
           >
             View Winning Ticket →
+          </Link>
+        </div>
+      )}
+
+      {winningTickets.length === 0 && recentLossNote && (
+        <div className="p-5 rounded-3xl bg-zinc-950/90 border border-amber-500/35 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+              💬 Draw Update • {recentLossNote.bookingCode} ({recentLossNote.drawName})
+            </div>
+            <p className="text-sm font-bold text-zinc-100">{recentLossNote.message}</p>
+          </div>
+          <Link
+            href="/customer/play"
+            className="px-5 py-2.5 rounded-2xl bg-amber-400 text-black font-black text-xs uppercase tracking-wider hover:bg-amber-300 transition shrink-0"
+          >
+            Play Next Draw →
           </Link>
         </div>
       )}

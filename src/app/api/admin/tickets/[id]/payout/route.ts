@@ -110,9 +110,12 @@ export async function POST(
       );
     }
 
+    const requestedAmountGhs = Number(body?.amountGhs);
     const wonAmountGhs =
-      Number(existingData.wonAmountGhs) ||
-      (ticket.potentialPayout ? Number(ticket.potentialPayout) / 100 : 0);
+      Number.isFinite(requestedAmountGhs) && requestedAmountGhs > 0
+        ? Number(requestedAmountGhs.toFixed(2))
+        : Number(existingData.wonAmountGhs) ||
+          (ticket.potentialPayout ? Number(ticket.potentialPayout) / 100 : 0);
 
     if (!Number.isFinite(wonAmountGhs) || wonAmountGhs <= 0) {
       return NextResponse.json(
@@ -241,6 +244,7 @@ export async function POST(
         data: {
           numbers: {
             ...existingData,
+            wonAmountGhs,
             payoutTransferred: true,
             payoutReference,
             payoutMode: mode,
@@ -324,8 +328,8 @@ export async function POST(
       bookingCode: ticket.bookingCode,
       payoutReference,
       amountGhs: wonAmountGhs,
-      momoPhone: normalizedPhone,
-      momoProvider: provider,
+      momoPhone: mode === "wallet" ? ticket.user.phoneNumber : normalizedPhone,
+      momoProvider: mode === "wallet" ? "WALLET" : provider,
       mode,
       transferStatus,
       winnerMessage,
