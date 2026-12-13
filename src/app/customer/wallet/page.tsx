@@ -762,13 +762,13 @@ export default function CustomerWalletPage() {
           </div>
 
           {winNotifications.length > 0 && (
-            <div className="rounded-3xl bg-gradient-to-r from-amber-950/80 via-yellow-950/40 to-zinc-950 border border-amber-400/50 p-5 shadow-2xl space-y-3">
+            <div className="rounded-3xl bg-gradient-to-r from-emerald-950/85 via-emerald-900/35 to-zinc-950 border border-emerald-400/55 p-5 shadow-2xl space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-400 text-black text-[10px] font-black uppercase tracking-widest mb-1">
-                    🏆 WIN NOTIFICATION
+                    WIN NOTIFICATION
                   </span>
-                  <h3 className="text-lg font-black text-white">
+                  <h3 className="text-lg font-black text-emerald-400">
                     Congratulations! You Won GH₵{' '}
                     {winNotifications
                       .reduce((sum, w) => sum + Number(w.wonAmountGhs || 0), 0)
@@ -803,21 +803,21 @@ export default function CustomerWalletPage() {
                 ).map((wn) => (
                   <div
                     key={wn.ticketId}
-                    className="rounded-xl bg-black/40 border border-amber-500/30 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                    className="rounded-xl bg-black/40 border border-emerald-500/35 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
                   >
                     <div className="space-y-0.5">
                       <div className="font-bold text-white">
                         <span className="font-mono text-yellow-400 mr-2">{wn.bookingCode}</span>
                         <span>{wn.drawName}</span>
                       </div>
-                      <p className="text-amber-100/90 text-[11px]">
+                      <p className="text-emerald-300 text-[11px]">
                         {wn.winnerMessage ||
                           `Ticket ${wn.bookingCode} (${wn.drawName}) WON GH₵ ${Number(
                             wn.wonAmountGhs || 0
                           ).toFixed(2)}.`}
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black">
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black">
                       {wn.payoutTransferred
                         ? `Credited GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)} ✓`
                         : `WON GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)}`}
