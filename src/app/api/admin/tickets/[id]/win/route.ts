@@ -11,10 +11,19 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth/rbac";
 import { prisma } from "@/lib/db/prisma";
 import { parseLineJson } from "@/lib/tickets/format-ticket";
+import {
+  normalizeGhanaMomoPhone,
+  transferPaystackMobileMoney,
+} from "@/lib/payments/paystack";
 
 const MarkWinnerSchema = z.object({
   wonAmountGhs: z.number().positive("Win payout amount must be greater than 0.").optional(),
-  creditWallet: z.boolean().optional().default(true),
+  creditWallet: z.boolean().optional(),
+  payoutMode: z.enum(["wallet", "paystack", "none"]).optional(),
+  senderPhone: z.string().trim().optional(),
+  senderProvider: z.string().trim().optional(),
+  recipientPhone: z.string().trim().optional(),
+  recipientProvider: z.string().trim().optional(),
   matchedNumbers: z.array(z.number().int().min(1).max(90)).optional(),
   message: z.string().trim().max(500).optional(),
 });
@@ -49,7 +58,11 @@ export async function POST(
       );
     }
 
-    const { creditWallet, matchedNumbers, message } = parsed.data;
+    const { matchedNumbers, message } = parsed.data;
+    const payoutMode: "wallet" | "paystack" | "none" =
+      parsed.data.payoutMode ??
+      (parsed.data.creditWallet === false ? "none" : "wallet");
+    const shouldPay = payoutMode === "wallet" || payoutMode === "paystack";
 
     const ticket = await prisma.ticket.findUnique({
       where: { id },
@@ -113,7 +126,7 @@ export async function POST(
     const wonAmountGhs = Number(resolvedAmountGhs.toFixed(2));
     const amountMinor = BigInt(Math.round(wonAmountGhs * 100));
 
-    if (existingData.payoutTransferred === true && creditWallet) {
+    if (existingData.payoutTransferred === true && shouldPay) {
       return NextResponse.json(
         {
           success: false,
@@ -134,7 +147,7 @@ export async function POST(
       select: { id: true, reference: true },
     });
 
-    if (existingCreditTx && creditWallet) {
+    if (existingCreditTx && shouldPay) {
       return NextResponse.json(
         {
           success: false,
@@ -155,22 +168,99 @@ export async function POST(
         ? existingData.gameType
         : "Standard";
 
+    const rawSenderPhone =
+      parsed.data.senderPhone?.trim() || auth.user.phoneNumber;
+    const senderProvider = (parsed.data.senderProvider || "MTN").trim();
+
+    const rawRecipientPhone =
+      parsed.data.recipientPhone?.trim() ||
+      (typeof existingData.momoPhone === "string" && existingData.momoPhone) ||
+      ticket.user.phoneNumber;
+    const recipientProvider = (
+      parsed.data.recipientProvider ||
+      (typeof existingData.momoProvider === "string" && existingData.momoProvider) ||
+      "MTN"
+    ).trim();
+
+    let normalizedRecipient = rawRecipientPhone;
+    if (payoutMode === "paystack") {
+      try {
+        normalizedRecipient = normalizeGhanaMomoPhone(rawRecipientPhone);
+      } catch (err) {
+        return NextResponse.json(
+          {
+            success: false,
+            errors: [
+              err instanceof Error
+                ? err.message
+                : "Enter a valid 10-digit winner Ghana Mobile Money number.",
+            ],
+          },
+          { status: 422 }
+        );
+      }
+    }
+
     const nowIso = new Date().toISOString();
-    const payoutReference = creditWallet
+    const payoutReference = shouldPay
       ? `WIN-${ticket.bookingCode}-${Date.now()}`
       : (existingData.payoutReference as string | null) || null;
 
-    const defaultMessage = creditWallet
-      ? `Congratulations! Your ticket ${ticket.bookingCode} (${drawName}) WON GH₵ ${wonAmountGhs.toFixed(
-          2
-        )} and has been credited directly to your Wallet balance. You can stake again or withdraw to Mobile Money!`
-      : `Congratulations! Your ticket ${ticket.bookingCode} (${drawName}) WON GH₵ ${wonAmountGhs.toFixed(
-          2
-        )}! Your winning payout is being processed.`;
+    let transferStatus =
+      payoutMode === "wallet"
+        ? "credited_to_wallet"
+        : payoutMode === "paystack"
+        ? "pending"
+        : "unpaid";
+    let paystackTransferCode = "";
+
+    if (payoutMode === "paystack") {
+      try {
+        const transferRes = await transferPaystackMobileMoney({
+          name: normalizedRecipient,
+          phone: normalizedRecipient,
+          provider: recipientProvider,
+          amountMinor: Number(amountMinor),
+          reference: payoutReference!,
+          reason: `Gen Z Lotto Win (${ticket.bookingCode} - ${drawName})`,
+        });
+        transferStatus = transferRes.status;
+        paystackTransferCode = transferRes.transferCode;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Paystack transfer request failed.";
+        return NextResponse.json(
+          {
+            success: false,
+            errors: [
+              `Paystack MoMo transfer failed: ${msg}. Ensure PAYSTACK_SECRET_KEY is live, Transfers are enabled, and your Paystack balance is funded.`,
+            ],
+          },
+          { status: 502 }
+        );
+      }
+    }
+
+    const defaultMessage =
+      payoutMode === "paystack"
+        ? `Congratulations! Your ticket ${ticket.bookingCode} (${drawName}) WON GH₵ ${wonAmountGhs.toFixed(
+            2
+          )} and has been sent to MoMo ${normalizedRecipient} (${recipientProvider.toUpperCase()})!`
+        : payoutMode === "wallet"
+        ? `Congratulations! Your ticket ${ticket.bookingCode} (${drawName}) WON GH₵ ${wonAmountGhs.toFixed(
+            2
+          )} and has been credited directly to your Wallet balance. You can stake again or withdraw to Mobile Money!`
+        : `Congratulations! Your ticket ${ticket.bookingCode} (${drawName}) WON GH₵ ${wonAmountGhs.toFixed(
+            2
+          )}! Your winning payout is being processed.`;
     const winnerMessage = message || defaultMessage;
 
     await prisma.$transaction(async (tx) => {
-      if (creditWallet) {
+      let targetWalletId: string | null = null;
+
+      if (payoutMode === "wallet") {
         const userWallet = await tx.wallet.upsert({
           where: { userId: ticket.user.id },
           update: {},
@@ -195,6 +285,10 @@ export async function POST(
           },
         });
 
+        targetWalletId = userWallet.id;
+      }
+
+      if (shouldPay) {
         const creditTx = await tx.financialTransaction.create({
           data: {
             reference: payoutReference!,
@@ -204,28 +298,41 @@ export async function POST(
             currency: "GHS",
             actorId: ticket.user.id,
             ticketId: ticket.id,
-            paymentProvider: "WALLET_WINNING_CREDIT",
+            paymentProvider:
+              payoutMode === "paystack"
+                ? "PAYSTACK_TRANSFER_MOMO"
+                : "WALLET_WINNING_CREDIT",
+            providerRef: paystackTransferCode || payoutReference,
             metadata: {
               bookingCode: ticket.bookingCode,
               drawName,
               gameType,
-              mode: "wallet",
+              mode: payoutMode,
+              senderPhone: rawSenderPhone,
+              senderProvider,
+              momoPhone: payoutMode === "paystack" ? normalizedRecipient : null,
+              momoProvider:
+                payoutMode === "paystack" ? recipientProvider : "WALLET",
+              transferStatus,
+              paystackTransferCode: paystackTransferCode || null,
               wonAmountGhs,
               paidByAdmin: auth.user.phoneNumber,
             } as Prisma.InputJsonValue,
           },
         });
 
-        await tx.ledgerEntry.create({
-          data: {
-            transactionId: creditTx.id,
-            walletId: userWallet.id,
-            direction: LedgerEntryDirection.CREDIT,
-            amountMinor,
-            currency: "GHS",
-            description: `Winning payout credited (${ticket.bookingCode})`,
-          },
-        });
+        if (targetWalletId) {
+          await tx.ledgerEntry.create({
+            data: {
+              transactionId: creditTx.id,
+              walletId: targetWalletId,
+              direction: LedgerEntryDirection.CREDIT,
+              amountMinor,
+              currency: "GHS",
+              description: `Winning payout credited (${ticket.bookingCode})`,
+            },
+          });
+        }
       }
 
       await tx.ticket.update({
@@ -246,14 +353,19 @@ export async function POST(
             winnerNotifiedAt: nowIso,
             winnerNotifiedBy: auth.user.phoneNumber,
             winnerMessage,
-            ...(creditWallet
+            ...(shouldPay
               ? {
                   payoutTransferred: true,
                   payoutReference,
-                  payoutMode: "wallet",
-                  payoutStatus: "credited_to_wallet",
-                  payoutPhone: null,
-                  payoutProvider: "WALLET",
+                  payoutMode,
+                  payoutStatus: transferStatus,
+                  payoutFromPhone: rawSenderPhone,
+                  payoutFromProvider: senderProvider,
+                  payoutPhone:
+                    payoutMode === "paystack" ? normalizedRecipient : null,
+                  payoutProvider:
+                    payoutMode === "paystack" ? recipientProvider : "WALLET",
+                  paystackTransferCode: paystackTransferCode || null,
                   payoutAt: nowIso,
                   payoutBy: auth.user.phoneNumber,
                 }
@@ -264,16 +376,21 @@ export async function POST(
 
       await tx.auditLog.create({
         data: {
-          action: creditWallet
-            ? "WINNER_DECLARED_AND_WALLET_CREDITED"
-            : "WINNER_DECLARED",
+          action:
+            payoutMode === "paystack"
+              ? "WINNER_DECLARED_AND_MOMO_PAID"
+              : payoutMode === "wallet"
+              ? "WINNER_DECLARED_AND_WALLET_CREDITED"
+              : "WINNER_DECLARED",
           entity: "Ticket",
           entityId: ticket.id,
           payload: {
             bookingCode: ticket.bookingCode,
             drawName,
             wonAmountGhs,
-            creditWallet,
+            payoutMode,
+            senderPhone: rawSenderPhone,
+            recipientPhone: normalizedRecipient,
             payoutReference,
             markedBy: auth.user.phoneNumber,
           } as Prisma.InputJsonValue,
@@ -287,9 +404,13 @@ export async function POST(
       bookingCode: ticket.bookingCode,
       status: TicketStatus.WON,
       wonAmountGhs,
+      payoutMode,
+      senderPhone: rawSenderPhone,
+      recipientPhone: normalizedRecipient,
+      recipientProvider,
       winnerNotified: true,
       winnerMessage,
-      payoutTransferred: creditWallet || Boolean(existingData.payoutTransferred),
+      payoutTransferred: shouldPay || Boolean(existingData.payoutTransferred),
       payoutReference,
     });
   } catch (error) {

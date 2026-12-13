@@ -90,7 +90,11 @@ export default function AdminAllTicketsPage() {
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
   const [markWinTicket, setMarkWinTicket] = useState<AdminTicketItem | null>(null);
   const [markWinAmount, setMarkWinAmount] = useState('');
-  const [markWinCreditWallet, setMarkWinCreditWallet] = useState(true);
+  const [markWinPayoutMode, setMarkWinPayoutMode] = useState<'paystack' | 'wallet' | 'none'>('paystack');
+  const [markWinSenderPhone, setMarkWinSenderPhone] = useState('');
+  const [markWinSenderProvider, setMarkWinSenderProvider] = useState('MTN');
+  const [markWinRecipientPhone, setMarkWinRecipientPhone] = useState('');
+  const [markWinRecipientProvider, setMarkWinRecipientProvider] = useState('MTN');
   const [markWinSubmitting, setMarkWinSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [actionBanner, setActionBanner] = useState<{
@@ -274,7 +278,11 @@ export default function AdminAllTicketsPage() {
         : 0;
     setMarkWinTicket(ticket);
     setMarkWinAmount(defaultAmt > 0 ? defaultAmt.toFixed(2) : '');
-    setMarkWinCreditWallet(true);
+    setMarkWinPayoutMode('paystack');
+    setMarkWinSenderPhone('0544893582');
+    setMarkWinSenderProvider('MTN');
+    setMarkWinRecipientPhone(ticket.momoPhone || ticket.customerPhone || '');
+    setMarkWinRecipientProvider((ticket.momoProvider || 'MTN').toUpperCase());
   };
 
   const handleConfirmMarkWinner = async (e: React.FormEvent) => {
@@ -290,6 +298,14 @@ export default function AdminAllTicketsPage() {
       return;
     }
 
+    if (markWinPayoutMode !== 'none' && !markWinRecipientPhone.trim()) {
+      setActionBanner({
+        type: 'error',
+        text: 'Please enter the winner phone / MoMo number to send the payout to.',
+      });
+      return;
+    }
+
     setMarkWinSubmitting(true);
     try {
       const res = await fetch(`/api/admin/tickets/${markWinTicket.id}/win`, {
@@ -297,7 +313,11 @@ export default function AdminAllTicketsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wonAmountGhs: parsedAmount,
-          creditWallet: markWinCreditWallet,
+          payoutMode: markWinPayoutMode,
+          senderPhone: markWinSenderPhone.trim(),
+          senderProvider: markWinSenderProvider,
+          recipientPhone: markWinRecipientPhone.trim(),
+          recipientProvider: markWinRecipientProvider,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -327,13 +347,22 @@ export default function AdminAllTicketsPage() {
 
       setActionBanner({
         type: 'success',
-        text: markWinCreditWallet
-          ? `Ticket ${markWinTicket.bookingCode} marked as WINNER (GH₵ ${parsedAmount.toFixed(
-              2
-            )}), player notified, and winnings credited to their Wallet!`
-          : `Ticket ${markWinTicket.bookingCode} marked as WINNER (GH₵ ${parsedAmount.toFixed(
-              2
-            )}) and player notified!`,
+        text:
+          markWinPayoutMode === 'paystack'
+            ? `Real MoMo Payout: GH₵ ${parsedAmount.toFixed(2)} deducted from ${
+                data.senderPhone || markWinSenderPhone || 'Paystack Balance'
+              } (${markWinSenderProvider}) → sent to ${
+                data.recipientPhone || markWinRecipientPhone
+              } (${markWinRecipientProvider}) • Ref: ${data.payoutReference} • Winner notified!`
+            : markWinPayoutMode === 'wallet'
+            ? `Wallet Payout: GH₵ ${parsedAmount.toFixed(2)} from ${
+                data.senderPhone || markWinSenderPhone || 'Admin'
+              } → credited to ${
+                data.recipientPhone || markWinRecipientPhone
+              }'s Wallet • Ref: ${data.payoutReference} • Winner notified!`
+            : `Ticket ${markWinTicket.bookingCode} marked as WINNER (GH₵ ${parsedAmount.toFixed(
+                2
+              )}) and player notified!`,
       });
       setMarkWinTicket(null);
     } catch {
@@ -883,18 +912,127 @@ export default function AdminAllTicketsPage() {
                 </p>
               </div>
 
-              <label className="flex items-start gap-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 p-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={markWinCreditWallet}
-                  onChange={(e) => setMarkWinCreditWallet(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-emerald-400"
-                />
-                <span className="text-xs text-emerald-100 leading-relaxed">
-                  <strong className="text-emerald-300">Credit winning amount directly to player&apos;s Wallet</strong>{' '}
-                  and send instant win notification (player can withdraw to Mobile Money immediately).
-                </span>
-              </label>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
+                  Payout Method
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer text-xs ${
+                      markWinPayoutMode === 'paystack'
+                        ? 'bg-emerald-950/40 border-emerald-400 text-emerald-100'
+                        : 'bg-zinc-900/60 border-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="payoutMode"
+                      checked={markWinPayoutMode === 'paystack'}
+                      onChange={() => setMarkWinPayoutMode('paystack')}
+                      className="mt-0.5 accent-emerald-400"
+                    />
+                    <span>
+                      <strong className="text-emerald-300">💸 Send Real MoMo (Paystack Transfer)</strong>
+                      <span className="block text-[11px] text-zinc-400">
+                        Deducts from your Paystack balance and sends real GHS to the winner&apos;s MoMo number.
+                      </span>
+                    </span>
+                  </label>
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer text-xs ${
+                      markWinPayoutMode === 'wallet'
+                        ? 'bg-amber-950/30 border-amber-400 text-amber-100'
+                        : 'bg-zinc-900/60 border-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="payoutMode"
+                      checked={markWinPayoutMode === 'wallet'}
+                      onChange={() => setMarkWinPayoutMode('wallet')}
+                      className="mt-0.5 accent-amber-400"
+                    />
+                    <span>
+                      <strong className="text-amber-300">💰 Credit Winner&apos;s System Wallet</strong>
+                      <span className="block text-[11px] text-zinc-400">
+                        Credits the winner&apos;s in-app Wallet so they can withdraw to MoMo anytime.
+                      </span>
+                    </span>
+                  </label>
+                  <label
+                    className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer text-xs ${
+                      markWinPayoutMode === 'none'
+                        ? 'bg-zinc-800/80 border-zinc-500 text-white'
+                        : 'bg-zinc-900/60 border-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="payoutMode"
+                      checked={markWinPayoutMode === 'none'}
+                      onChange={() => setMarkWinPayoutMode('none')}
+                      className="mt-0.5 accent-zinc-400"
+                    />
+                    <span>
+                      <strong>🏆 Mark Winner Only (Pay Later)</strong>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {markWinPayoutMode !== 'none' && (
+                <div className="space-y-3 rounded-2xl bg-zinc-900/70 border border-zinc-800 p-3.5">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-1">
+                      Send From (Your MoMo / Sender Number)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={markWinSenderPhone}
+                        onChange={(e) => setMarkWinSenderPhone(e.target.value)}
+                        placeholder="e.g. 0544893582"
+                        className="flex-1 rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-white text-xs font-bold focus:outline-none focus:border-amber-400"
+                      />
+                      <select
+                        value={markWinSenderProvider}
+                        onChange={(e) => setMarkWinSenderProvider(e.target.value)}
+                        className="rounded-xl bg-zinc-950 border border-zinc-700 px-2.5 py-2 text-white text-xs font-bold focus:outline-none"
+                      >
+                        <option value="MTN">MTN</option>
+                        <option value="TELECEL">Telecel</option>
+                        <option value="AT">AT</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-emerald-300 mb-1">
+                      Send To (Winner&apos;s MoMo Number)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={markWinRecipientPhone}
+                        onChange={(e) => setMarkWinRecipientPhone(e.target.value)}
+                        placeholder="e.g. 0559108801"
+                        className="flex-1 rounded-xl bg-zinc-950 border border-emerald-500/40 px-3 py-2 text-white text-xs font-bold focus:outline-none focus:border-emerald-400"
+                      />
+                      <select
+                        value={markWinRecipientProvider}
+                        onChange={(e) => setMarkWinRecipientProvider(e.target.value)}
+                        className="rounded-xl bg-zinc-950 border border-emerald-500/40 px-2.5 py-2 text-white text-xs font-bold focus:outline-none"
+                      >
+                        <option value="MTN">MTN</option>
+                        <option value="TELECEL">Telecel</option>
+                        <option value="AT">AT</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
@@ -911,9 +1049,11 @@ export default function AdminAllTicketsPage() {
                   className="px-5 py-2.5 rounded-xl bg-emerald-400 text-black text-xs font-black uppercase tracking-wider hover:bg-emerald-300 disabled:opacity-50 cursor-pointer"
                 >
                   {markWinSubmitting
-                    ? 'Processing...'
-                    : markWinCreditWallet
-                    ? '🏆 Confirm Win & Pay to Wallet'
+                    ? 'Sending Payout...'
+                    : markWinPayoutMode === 'paystack'
+                    ? '💸 Confirm Win & Send MoMo'
+                    : markWinPayoutMode === 'wallet'
+                    ? '💰 Confirm Win & Pay to Wallet'
                     : '🏆 Confirm Win Only'}
                 </button>
               </div>
