@@ -25,6 +25,14 @@ interface WinNotificationItem {
   createdAt: string;
 }
 
+interface LossNotificationItem {
+  ticketId: string;
+  bookingCode: string;
+  drawName: string;
+  winnerMessage: string;
+  createdAt: string;
+}
+
 const PRESET_AMOUNTS = [1, 2, 10, 50, 100];
 
 function formatTransactionLabel(tx: WalletTransactionItem): {
@@ -77,6 +85,7 @@ export default function CustomerWalletPage() {
   const [balanceMinor, setBalanceMinor] = useState<number>(0);
   const [transactions, setTransactions] = useState<WalletTransactionItem[]>([]);
   const [winNotifications, setWinNotifications] = useState<WinNotificationItem[]>([]);
+  const [lossNotifications, setLossNotifications] = useState<LossNotificationItem[]>([]);
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw'>('deposit');
 
   // Deposit state
@@ -121,6 +130,9 @@ export default function CustomerWalletPage() {
         setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
         setWinNotifications(
           Array.isArray(data.winningNotifications) ? data.winningNotifications : []
+        );
+        setLossNotifications(
+          Array.isArray(data.lossNotifications) ? data.lossNotifications : []
         );
       }
     } catch (err) {
@@ -483,6 +495,34 @@ export default function CustomerWalletPage() {
                     ? `Credited GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)} ✓`
                     : `WON GH₵ ${Number(wn.wonAmountGhs || 0).toFixed(2)}`}
                 </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {lossNotifications.length > 0 && (
+        <div className="rounded-3xl bg-zinc-950/90 border border-amber-500/35 p-4 shadow-xl space-y-2">
+          <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+            💬 DRAW RESULT UPDATE
+          </span>
+          <div className="space-y-2">
+            {lossNotifications.map((ln) => (
+              <div
+                key={ln.ticketId}
+                className="rounded-xl bg-black/40 border border-amber-500/25 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+              >
+                <div>
+                  <span className="font-mono font-bold text-amber-300 mr-2">{ln.bookingCode}</span>
+                  <span className="text-zinc-300 font-semibold mr-2">({ln.drawName})</span>
+                  <p className="text-amber-100 mt-0.5">{ln.winnerMessage}</p>
+                </div>
+                <Link
+                  href="/customer/play"
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-black text-[11px] uppercase hover:bg-amber-300 transition"
+                >
+                  Play Next Draw →
+                </Link>
               </div>
             ))}
           </div>

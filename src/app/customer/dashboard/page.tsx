@@ -105,7 +105,7 @@ export default function CustomerDashboardPage() {
         </div>
       )}
 
-      {winningTickets.length === 0 && recentLossNote && (
+      {recentLossNote && (
         <div className="p-5 rounded-3xl bg-zinc-950/90 border border-amber-500/35 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">

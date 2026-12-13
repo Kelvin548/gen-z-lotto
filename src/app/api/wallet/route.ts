@@ -34,7 +34,7 @@ export async function GET() {
       },
     });
 
-    const [recentDeposits, recentTransactions, winningTickets] = await Promise.all([
+    const [recentDeposits, recentTransactions, winningTickets, lostTickets] = await Promise.all([
       prisma.deposit.findMany({
         where: { userId },
         orderBy: { createdAt: "desc" },
@@ -78,6 +78,15 @@ export async function GET() {
         orderBy: { createdAt: "desc" },
         take: 10,
       }),
+      prisma.ticket.findMany({
+        where: { userId, status: TicketStatus.LOST },
+        include: {
+          lines: true,
+          draw: { select: { drawNumber: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
     ]);
 
     const winningNotifications = winningTickets.map((t) => {
@@ -92,6 +101,17 @@ export async function GET() {
         createdAt: f.createdAt,
       };
     });
+
+    const lossNotifications = lostTickets
+      .map((t) => formatDbTicket(t))
+      .filter((f) => Boolean(f.winnerMessage))
+      .map((f) => ({
+        ticketId: f.id,
+        bookingCode: f.bookingCode,
+        drawName: f.drawName,
+        winnerMessage: f.winnerMessage!,
+        createdAt: f.createdAt,
+      }));
 
     return NextResponse.json({
       success: true,
@@ -126,6 +146,7 @@ export async function GET() {
         createdAt: tx.createdAt.toISOString(),
       })),
       winningNotifications,
+      lossNotifications,
     });
   } catch (error) {
     console.error("Error fetching wallet:", error);
